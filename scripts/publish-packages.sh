@@ -23,7 +23,10 @@ if [ "$(gh release view "$tag" -R "$repo" --json isDraft -q .isDraft)" != false 
 	exit 1
 fi
 
-run=$(gh run list -R "$repo" --workflow release.yml --branch "$tag" --status success --limit 1 --json databaseId -q '.[0].databaseId')
+# The conclusion is filtered here, not with --status: for a run that finished
+# minutes ago, --status success can still return nothing.
+run=$(gh run list -R "$repo" --workflow release.yml --branch "$tag" --limit 5 --json databaseId,conclusion \
+	-q '[.[] | select(.conclusion == "success")][0].databaseId // empty')
 if [ -z "$run" ]; then
 	echo "no successful release run for $tag" >&2
 	exit 1
