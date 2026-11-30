@@ -131,6 +131,7 @@ func checks(_ Env, opts Options) []check {
 		{"docker.memory", "Docker memory for the sources", checkMemory},
 		{"git.cli", "Git", checkGit},
 		{"model.runner", "Docker Model Runner", checkModelRunner},
+		{"model.backend", "Docker Model Runner llama.cpp backend", checkModelBackend},
 		{"model.url", "Docker Model Runner API", checkModelURL},
 		{"model.embedding", "Embedding model", modelCheck(func(o Options) string { return o.EmbeddingModel })},
 		{"model.chat", "Chat model", modelCheck(func(o Options) string { return o.LLMModel })},
@@ -244,6 +245,46 @@ func checkModelRunner(ctx context.Context, s *state) Result {
 	return Result{Status: OK, Message: "'docker model' works"}
 }
 
+// restartRunnerFix turns Docker Model Runner off and on, which installs the
+// llama.cpp backend again.
+const restartRunnerFix = "Turn Docker Model Runner off and on: docker desktop disable model-runner, then docker desktop enable model-runner --tcp 12434. Then 'docker model status' must show llama.cpp as Running. If it still fails, see 'docker model logs'."
+
+// checkModelBackend reads the llama.cpp backend from 'docker model status'.
+// Docker Model Runner lists its models and answers /models also when the
+// backend cannot start, and then every embedding and chat call fails with
+// HTTP 500.
+func checkModelBackend(ctx context.Context, s *state) Result {
+	if s.modelServer() {
+		return skipped("--model-url is another model server")
+	}
+	if err := s.modelRunner(ctx); err != nil {
+		return skipped("Docker Model Runner is not available")
+	}
+	out, err := s.run(ctx, "docker", "model", "status", "--json")
+	if err != nil {
+		return Result{Status: Warn, Message: "'docker model status' failed: " + err.Error()}
+	}
+	var st struct {
+		Backends map[string]string `json:"backends"`
+	}
+	if json.Unmarshal(out, &st) != nil {
+		return Result{Status: Warn, Message: "cannot parse the output of 'docker model status --json'"}
+	}
+	backend, ok := st.Backends["llama.cpp"]
+	if !ok || backend == "" {
+		return Result{Status: Warn, Message: "'docker model status' shows no state for the llama.cpp backend"}
+	}
+	if strings.HasPrefix(backend, "Error") {
+		fix := restartRunnerFix
+		if s.env.GOOS == "linux" {
+			fix = "Reinstall the runner: docker model reinstall-runner. With Docker Desktop: " + restartRunnerFix
+		}
+		return Result{Status: Fail, Message: "llama.cpp cannot run models: " + backend, Fix: fix}
+	}
+	state, _, _ := strings.Cut(backend, ":")
+	return Result{Status: OK, Message: "llama.cpp: " + state}
+}
+
 func checkModelURL(ctx context.Context, s *state) Result {
 	if s.modelServer() {
 		models, err := s.serverModels(ctx)
@@ -278,7 +319,8 @@ func modelCheck(name func(Options) string) func(context.Context, *state) Result 
 					Fix: "Get it in the model server, for example 'ollama pull " + model + "' for Ollama."}
 			}
 			if model == s.opts.EmbeddingModel {
-				return checkEmbeddingSize(ctx, s, model)
+				return checkEmbeddingSize(ctx, s, model, strings.TrimSuffix(s.opts.ModelURL, "/")+"/v1/embeddings",
+					"Check that the server makes embeddings with "+model+".")
 			}
 			return Result{Status: OK, Message: model + " is served"}
 		}
@@ -291,6 +333,10 @@ func modelCheck(name func(Options) string) func(context.Context, *state) Result 
 				fix = "No registry serves " + model + ". Build it with scripts/package-olmo3-local.sh from content-lake-app-deployment, or use --llm-model ai/qwen2.5."
 			}
 			return Result{Status: Fail, Message: model + " is not pulled", Fix: fix}
+		}
+		if model == s.opts.EmbeddingModel {
+			return checkEmbeddingSize(ctx, s, model, strings.TrimSuffix(s.opts.ModelURL, "/")+"/engines/v1/embeddings",
+				"Run 'docker model status' and 'docker model logs' to see why the model does not run.")
 		}
 		return Result{Status: OK, Message: model + " is pulled"}
 	}
@@ -434,11 +480,11 @@ func (s *state) serverModels(ctx context.Context) ([]string, error) {
 	return s.models, s.modelsErr
 }
 
-// checkEmbeddingSize makes one embedding: Hyland OpenArch searches only
-// vectors of 1024 dimensions. A smaller model stores vectors, and then every
-// search fails.
-func checkEmbeddingSize(ctx context.Context, s *state, model string) Result {
-	url := strings.TrimSuffix(s.opts.ModelURL, "/") + "/v1/embeddings"
+// checkEmbeddingSize makes one embedding at url. It fails when the model
+// cannot run, and when the vectors do not have 1024 dimensions: Hyland OpenArch
+// searches only those. A smaller model stores vectors, and then every search
+// fails.
+func checkEmbeddingSize(ctx context.Context, s *state, model, url, fix string) Result {
 	req, err := json.Marshal(map[string]any{"model": model, "input": []string{"dimension check"}})
 	if err != nil {
 		return Result{Status: Fail, Message: err.Error()}
@@ -446,10 +492,13 @@ func checkEmbeddingSize(ctx context.Context, s *state, model string) Result {
 	code, body, err := s.env.HTTPJSON(ctx, url, req)
 	if err != nil || code != http.StatusOK {
 		msg := fmt.Sprintf("%s returned HTTP %d for %s", url, code, model)
+		if line := firstLine(body); line != "" {
+			msg += ": " + line
+		}
 		if err != nil {
 			msg = fmt.Sprintf("cannot reach %s: %v", url, err)
 		}
-		return Result{Status: Fail, Message: msg, Fix: "Check that the server makes embeddings with " + model + "."}
+		return Result{Status: Fail, Message: msg, Fix: fix}
 	}
 	var r struct {
 		Data []struct {

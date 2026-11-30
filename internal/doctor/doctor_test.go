@@ -39,6 +39,10 @@ type fake struct {
 	served     []string
 	dims       int
 	serverDown bool
+	// backend is the llama.cpp line of 'docker model status --json', and
+	// runnerFail makes Docker Model Runner answer embeddings with HTTP 500.
+	backend    string
+	runnerFail bool
 }
 
 func newFake() *fake {
@@ -52,6 +56,7 @@ func newFake() *fake {
 		openarchOut: `{"version": "0.5.2"}`,
 		served:      []string{"mxbai-embed-large:latest", "qwen2.5:latest"},
 		dims:        1024,
+		backend:     "Running: llama.cpp b9879-metal",
 	}
 }
 
@@ -106,6 +111,10 @@ func (f *fake) env() Env {
 				if args[1] == "inspect" && !f.models[args[2]] {
 					return nil, []byte("model not found\n"), errors.New("exit status 1")
 				}
+				if args[1] == "status" {
+					b, _ := json.Marshal(map[string]any{"running": true, "backends": map[string]string{"llama.cpp": f.backend}})
+					return b, nil, nil
+				}
 				return nil, nil, nil
 			}
 			return nil, nil, fmt.Errorf("unexpected command %v", args)
@@ -132,7 +141,14 @@ func (f *fake) env() Env {
 			}
 			var req struct{ Model string }
 			_ = json.Unmarshal(body, &req)
-			if !slices.ContainsFunc(f.served, func(m string) bool { return stack.SameModel(m, req.Model) }) {
+			if strings.Contains(url, "/engines/") {
+				if f.runnerFail {
+					return 500, nil, nil
+				}
+				if !f.models[req.Model] {
+					return 404, []byte("error while getting model: model not found\n"), nil
+				}
+			} else if !slices.ContainsFunc(f.served, func(m string) bool { return stack.SameModel(m, req.Model) }) {
 				return 404, []byte(`{"error":"model not found"}`), nil
 			}
 			b, _ := json.Marshal(map[string]any{"data": []map[string]any{{"embedding": make([]float64, f.dims)}}})
@@ -181,7 +197,7 @@ func TestHealthySystem(t *testing.T) {
 	if r.Failed() || r.Summary.Warn != 0 || r.Summary.Skip != 0 {
 		t.Fatalf("unexpected report: %+v", r)
 	}
-	want := []string{"docker.cli", "docker.daemon", "docker.compose", "docker.memory", "git.cli", "model.runner", "model.url", "model.embedding", "model.chat", "port.80", "port.8090", "openarch.cli"}
+	want := []string{"docker.cli", "docker.daemon", "docker.compose", "docker.memory", "git.cli", "model.runner", "model.backend", "model.url", "model.embedding", "model.chat", "port.80", "port.8090", "openarch.cli"}
 	if got := IDs(f.env(), opts()); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("IDs = %v, want %v", got, want)
 	}
@@ -336,6 +352,61 @@ func TestModelMissing(t *testing.T) {
 	}
 }
 
+// TestModelBackendError is a Windows Docker Desktop whose llama.cpp files are
+// missing: the models are pulled and /models answers, but no model runs.
+func TestModelBackendError(t *testing.T) {
+	f := newFake()
+	f.backend = `Error: failed to install llama.cpp: failed to check CUDA 11 capability: fork/exec C:\Users\u\.docker\bin\inference\com.docker.nv-gpu-info.exe: The system cannot find the path specified.`
+	f.runnerFail = true
+	f.goos = "windows"
+	r := run(t, f, opts())
+	c := find(t, r, "model.backend")
+	if c.Status != Fail || !strings.Contains(c.Message, "failed to install llama.cpp") || !strings.Contains(c.Fix, "docker desktop disable model-runner") {
+		t.Errorf("backend = %+v", c)
+	}
+	if c := find(t, r, "model.embedding"); c.Status != Fail || !strings.Contains(c.Message, "HTTP 500") || !strings.Contains(c.Fix, "docker model logs") {
+		t.Errorf("embedding = %+v", c)
+	}
+	if s := status(r); s["model.url"] != OK || s["model.chat"] != OK {
+		t.Errorf("statuses = %v", s)
+	}
+	f.goos = "linux"
+	if c := find(t, run(t, f, opts()), "model.backend"); !strings.HasPrefix(c.Fix, "Reinstall the runner: docker model reinstall-runner") {
+		t.Errorf("linux fix = %q", c.Fix)
+	}
+}
+
+func TestModelBackendStates(t *testing.T) {
+	for backend, want := range map[string]Status{
+		"Running: llama.cpp b9879-metal": OK,
+		"Not Running":                    OK,
+		"":                               Warn,
+	} {
+		f := newFake()
+		f.backend = backend
+		if c := find(t, run(t, f, opts()), "model.backend"); c.Status != want {
+			t.Errorf("backend %q = %+v", backend, c)
+		}
+	}
+	f := newFake()
+	f.noRunner = true
+	if c := find(t, run(t, f, opts()), "model.backend"); c.Status != Skip {
+		t.Errorf("no runner = %+v", c)
+	}
+}
+
+func TestModelRunnerSmallEmbeddings(t *testing.T) {
+	f := newFake()
+	f.dims = 768
+	c := find(t, run(t, f, opts()), "model.embedding")
+	if c.Status != Fail || !strings.Contains(c.Message, "768 dimensions") {
+		t.Errorf("embedding = %+v", c)
+	}
+	if !slices.Contains(f.calls, "http http://localhost:12434/engines/v1/embeddings") {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
 func TestPortInUse(t *testing.T) {
 	f := newFake()
 	f.busyPorts = map[int]bool{80: true}
@@ -436,7 +507,7 @@ func TestWriteText(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	for _, want := range []string{"[ok]   docker.cli", "[fail] port.80 ", "fix: Find the process", "11 ok, 0 warn, 1 fail, 0 skip"} {
+	for _, want := range []string{"[ok]   docker.cli", "[fail] port.80 ", "fix: Find the process", "12 ok, 0 warn, 1 fail, 0 skip"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -457,7 +528,7 @@ func TestModelServer(t *testing.T) {
 	f.noRunner = true // not needed: nothing may call 'docker model'
 	r := run(t, f, ollama())
 	st := status(r)
-	if st["model.runner"] != Skip || st["model.url"] != OK || st["model.embedding"] != OK || st["model.chat"] != OK {
+	if st["model.runner"] != Skip || st["model.backend"] != Skip || st["model.url"] != OK || st["model.embedding"] != OK || st["model.chat"] != OK {
 		t.Errorf("status = %v", st)
 	}
 	for _, c := range f.calls {

@@ -31,6 +31,11 @@ func newDoctorCmd(app *App) *cobra.Command {
 Docker memory for the sources, Git, Docker Model Runner and its models, free
 ports, the nuxeo-deployment folder when it exists, and the CLI for OpenArch.
 
+With Docker Model Runner, the model checks read the state of the llama.cpp
+backend from 'docker model status' and make one embedding, which must have
+1024 dimensions. Docker Model Runner lists its models also when no model can
+run, so a pulled model alone does not prove that it works.
+
 With --model-url for another OpenAI-compatible model server, such as Ollama,
 the model checks ask that server instead of 'docker model': its model list at
 /v1/models, and one embedding, which must have 1024 dimensions.
@@ -39,8 +44,8 @@ Each check reports ok, warn, fail or skip, and a fix when something is wrong.
 Exit code 3 means at least one check failed. Warnings do not change the exit code.
 
 Checks: docker.cli, docker.daemon, docker.compose, docker.memory, git.cli,
-model.runner, model.url, model.embedding, model.chat, port.<n> (one for each
-port), nuxeo.deployment (with --nuxeo 1), openarch.cli.
+model.runner, model.backend, model.url, model.embedding, model.chat, port.<n>
+(one for each port), nuxeo.deployment (with --nuxeo 1), openarch.cli.
 
 The default ports are ` + ports(stack.HostPorts("alfresco", nil, false, false)) + ` (the proxy and Hyland OpenArch), plus
 ` + ports([]int{stack.NuxeoPort}) + ` (Nuxeo) with --nuxeo 1,
