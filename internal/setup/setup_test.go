@@ -556,3 +556,37 @@ func TestAlfrescoNames(t *testing.T) {
 		}
 	}
 }
+
+// A setup with no Nuxeo source blanks NUXEO_URL for rag-service, so it does
+// not look up every caller in a Nuxeo that is not there
+// (AlfrescoLabs/content-lake-app-deployment#55).
+func TestRenderOverrideNuxeoURL(t *testing.T) {
+	const blank = "  rag-service:\n    environment:\n      NUXEO_URL: \"\"\n"
+	for _, c := range []struct {
+		name string
+		c    Config
+		want bool
+	}{
+		{"alfresco only", Config{Sources: stack.Sources{Alfresco: 1}}, true},
+		{"two alfresco", Config{Sources: stack.Sources{Alfresco: 2}}, true},
+		{"connector only", Config{Sources: stack.Sources{}}, true},
+		{"nuxeo", Config{Sources: stack.Sources{Nuxeo: 1}}, false},
+		{"alfresco and nuxeo", Config{Sources: stack.Sources{Alfresco: 1, Nuxeo: 1}}, false},
+		{"existing alfresco project", Config{Sources: stack.Sources{Alfresco: 1}, ExternalAlfresco: "/a/.env", AlfrescoCompose: "/a"}, true},
+	} {
+		got := string(renderOverride(c.c))
+		if strings.Contains(got, blank) != c.want {
+			t.Errorf("%s: NUXEO_URL blanked = %v, want %v\n%s", c.name, !c.want, c.want, got)
+		}
+		if !c.want && strings.Contains(got, "NUXEO_URL") {
+			t.Errorf("%s: must not set NUXEO_URL\n%s", c.name, got)
+		}
+		var parsed map[string]any
+		if err := yaml.Unmarshal([]byte(got), &parsed); err != nil {
+			t.Errorf("%s: not YAML: %v\n%s", c.name, err, got)
+		}
+		if n := strings.Count(got, "\n  rag-service:\n"); n > 1 {
+			t.Errorf("%s: rag-service appears %d times\n%s", c.name, n, got)
+		}
+	}
+}
