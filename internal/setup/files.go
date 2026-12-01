@@ -252,7 +252,12 @@ func renderOverride(c Config) []byte {
 	b.WriteString("    network_mode: none\n    volumes:\n      - " + openArchVolume + ":/data\n")
 	// These values are here, not in .env.local, so 'up' gives them to setups
 	// of older releases.
-	var ragEnv []string
+	// The chat client of Spring AI 2.0 stops a call after 60 s by default. A
+	// local model on a laptop without a GPU can need longer for one answer,
+	// and the stream then fails with "InterruptedIOException: timeout".
+	// Upstream takes the value from SPRING_AI_OPENAI_CHAT_TIMEOUT; .env.local
+	// can set it, and the default here is the upstream one.
+	ragEnv := []string{`      SPRING_AI_OPENAI_CHAT_TIMEOUT: "${SPRING_AI_OPENAI_CHAT_TIMEOUT:-180s}"`}
 	var ragNetworks string
 	if c.Nuxeo == 0 {
 		// Empty, not unset: upstream reads ${NUXEO_URL-...}, and an empty URL
@@ -275,13 +280,7 @@ func renderOverride(c Config) []byte {
 			fmt.Fprintf(&b, "  proxy:\n    networks:\n      %s:\n        aliases: [%s]\n", SharedNetwork, proxyAlias)
 		}
 	}
-	if len(ragEnv) > 0 || ragNetworks != "" {
-		b.WriteString("  rag-service:\n")
-		if len(ragEnv) > 0 {
-			b.WriteString("    environment:\n" + strings.Join(ragEnv, "\n") + "\n")
-		}
-		b.WriteString(ragNetworks)
-	}
+	b.WriteString("  rag-service:\n    environment:\n" + strings.Join(ragEnv, "\n") + "\n" + ragNetworks)
 	b.WriteString("volumes:\n  " + openArchVolume + ":\n")
 	if c.AlfrescoCompose != "" {
 		fmt.Fprintf(&b, "networks:\n  %s:\n    external: true\n", SharedNetwork)

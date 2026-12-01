@@ -561,7 +561,7 @@ func TestAlfrescoNames(t *testing.T) {
 // not look up every caller in a Nuxeo that is not there
 // (AlfrescoLabs/content-lake-app-deployment#55).
 func TestRenderOverrideNuxeoURL(t *testing.T) {
-	const blank = "  rag-service:\n    environment:\n      NUXEO_URL: \"\"\n"
+	const blank = "\n      NUXEO_URL: \"\"\n"
 	for _, c := range []struct {
 		name string
 		c    Config
@@ -587,6 +587,22 @@ func TestRenderOverrideNuxeoURL(t *testing.T) {
 		}
 		if n := strings.Count(got, "\n  rag-service:\n"); n > 1 {
 			t.Errorf("%s: rag-service appears %d times\n%s", c.name, n, got)
+		}
+	}
+}
+
+// Every setup gets the chat timeout, so an answer from a slow local model is
+// not cut at the 60 s default of Spring AI. .env.local can still change it.
+func TestRenderOverrideChatTimeout(t *testing.T) {
+	const timeout = "  rag-service:\n    environment:\n      SPRING_AI_OPENAI_CHAT_TIMEOUT: \"${SPRING_AI_OPENAI_CHAT_TIMEOUT:-180s}\"\n"
+	for _, c := range []Config{
+		{Sources: stack.Sources{Alfresco: 1}},
+		{Sources: stack.Sources{Nuxeo: 1}},
+		{Sources: stack.Sources{Alfresco: 1, Nuxeo: 1}},
+		{Sources: stack.Sources{Alfresco: 1}, ExternalAlfresco: "/a/.env", AlfrescoCompose: "/a"},
+	} {
+		if got := string(renderOverride(c)); !strings.Contains(got, timeout) {
+			t.Errorf("%+v: no chat timeout\n%s", c.Sources, got)
 		}
 	}
 }

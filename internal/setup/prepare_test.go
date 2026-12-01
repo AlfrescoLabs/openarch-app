@@ -207,7 +207,7 @@ func TestInitAlfrescoCompose(t *testing.T) {
 	override := string(mustRead(t, filepath.Join(dir, OverrideFile)))
 	for _, want := range []string{
 		"  batch-ingester:\n    environment:\n      INGESTION_FOLDER_1: \"openarch-app-no-default-folder\"\n    networks:\n      openarch-app-alfresco: {}",
-		"  rag-service:\n    environment:\n      NUXEO_URL: \"\"\n      RAG_SOURCE_LINKS_ALFRESCO_TEMPLATE: \"/#/search/(viewer:view/{nodeId})?location=%2Frag\"\n    networks:\n      openarch-app-alfresco: {}",
+		"  rag-service:\n    environment:\n      SPRING_AI_OPENAI_CHAT_TIMEOUT: \"${SPRING_AI_OPENAI_CHAT_TIMEOUT:-180s}\"\n      NUXEO_URL: \"\"\n      RAG_SOURCE_LINKS_ALFRESCO_TEMPLATE: \"/#/search/(viewer:view/{nodeId})?location=%2Frag\"\n    networks:\n      openarch-app-alfresco: {}",
 		"  proxy:\n    networks:\n      openarch-app-alfresco:\n        aliases: [openarch-app-proxy]",
 		"networks:\n  openarch-app-alfresco:\n    external: true"} {
 		if !strings.Contains(override, want) {
