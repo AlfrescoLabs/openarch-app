@@ -139,9 +139,17 @@ openarch app sync
 
 The readers of each document come from its CMIS permissions. Users and everyone count, groups do not: the RAG service does not look up groups for this source.
 
-A setup has at most one of `--filesystem` and `--cmis-env`. Neither works with `--alfresco 2 --sample-ui`, because that sample UI does not find their documents.
+`--cmis-env` and `--filesystem` work together in one setup. The RAG service then answers from the CMIS repository, the folder and the other sources, each with its own readers, and `sync` reads both:
 
-`doctor` takes the same flags. There, `--filesystem` and `--cmis` take no value: they add the port and memory of the source.
+```sh
+openarch app init --cmis-env cmis.env --filesystem ~/Documents/shared --filesystem-reader jim
+openarch app up
+openarch app sync
+```
+
+Neither works with `--alfresco 2 --sample-ui`, because that sample UI does not find their documents.
+
+`doctor` takes the same flags. There, `--filesystem` and `--cmis` take no value: they add the port and memory of each source.
 
 `--alfresco-env` uses an Alfresco that you already run (25.x or later) instead of the bundled one. The plugin never changes that Alfresco. You install the repository module there yourself, and `up` checks it:
 

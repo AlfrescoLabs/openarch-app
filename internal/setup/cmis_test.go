@@ -108,11 +108,27 @@ func TestInitCMIS(t *testing.T) {
 		t.Errorf("compose args: %s", got)
 	}
 
-	// --filesystem and --cmis-env cannot be combined.
-	opts.Dir = filepath.Join(t.TempDir(), "setup")
+	// --cmis-env and --filesystem make one setup: CMIS in plugin-batch-ingester,
+	// the folder in the second ingester.
+	dir = filepath.Join(t.TempDir(), "setup")
+	opts.Dir = dir
 	opts.Settings.Filesystem = t.TempDir()
-	opts.FilesystemEveryone = true
-	if _, err := Init(context.Background(), (&fakeSystem{}).env(), opts); output.CodeOf(err) != output.ExitUsage || !strings.Contains(err.Error(), "cannot be combined") {
-		t.Errorf("both connectors: %v", err)
+	opts.FilesystemReaders = []string{"jim"}
+	res, err = Init(context.Background(), (&fakeSystem{}).env(), opts)
+	if err != nil {
+		t.Fatalf("both connectors: %v", err)
+	}
+	local = ParseEnv(mustRead(t, filepath.Join(dir, EnvFile)))
+	if local["CONNECTOR_SOURCE_TYPE"] != "cmis" || local[readersKey] != "jim" || local["CMIS_URL"] != cmisURL || local["CONNECTOR_HOST_PATH"] != opts.Settings.Filesystem {
+		t.Errorf(".env.local of both: type %q, readers %q", local["CONNECTOR_SOURCE_TYPE"], local[readersKey])
+	}
+	if c, err = Load(dir); err != nil || !c.SecondConnector() || c.Connectors() != 2 {
+		t.Errorf("config = %+v, %v", c, err)
+	}
+	if !strings.Contains(string(mustRead(t, filepath.Join(dir, OverrideFile))), SecondConnectorService+":") {
+		t.Errorf("the override has no %s", SecondConnectorService)
+	}
+	if last := res.Next[len(res.Next)-1]; !strings.Contains(last, "reads the CMIS repository and the folder") {
+		t.Errorf("next = %v", res.Next)
 	}
 }

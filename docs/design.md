@@ -222,7 +222,7 @@ With two Alfresco instances, `rag-service` lists the sources by name. `init` wri
 
 ## CMIS source
 
-`--cmis-env <file>` on `init` adds a CMIS 1.1 repository as a source. Upstream reads it with its shipped CMIS connector, in the same `plugin-batch-ingester` as the filesystem source. Upstream runs one connector in a setup, so `init` refuses `--cmis-env` together with `--filesystem`. The rest works as for the filesystem source: `--profile connector`, the sync account, port 9096 on `BIND_IP`, `openarch app sync`, and no sync without it.
+`--cmis-env <file>` on `init` adds a CMIS 1.1 repository as a source. Upstream reads it with its shipped CMIS connector, in the same `plugin-batch-ingester` as the filesystem source. The rest works as for the filesystem source: `--profile connector`, the sync account, port 9096 on `BIND_IP`, `openarch app sync`, and no sync without it.
 
 - The file has `KEY=value` lines. `init` copies only the keys `CMIS_*` (the settings of the connector), `RAG_SECURITY_CMIS_*` (a caller login against the CMIS repository, which the RAG service tries after Alfresco and Nuxeo) and `CONNECTOR_ROOTS`. It refuses any other key, so the file cannot change a secret or a port of the stack. It writes each value to `.env.local` in single quotes, so Compose does not expand a `$`, and it refuses a value with a single quote.
 - `CMIS_URL` and `CMIS_USERNAME` are required. `CMIS_URL` is resolved inside the stack, so `init` refuses `localhost` and `127.*`. It also refuses a URL with a login, because `openarch-app.yaml` stores the URL.
@@ -230,6 +230,15 @@ With two Alfresco instances, `rag-service` lists the sources by name. `init` wri
 - The password is never a flag value (Rule 6). It is `CMIS_PASSWORD` in the file, or the variable `OPENARCH_APP_CMIS_PASSWORD`, or the first line of stdin with `--cmis-password-stdin`, or a prompt in an interactive terminal.
 - The connector takes the readers of each document from its CMIS permissions, and maps the "anyone" principal of the repository to everyone. The RAG service looks up no groups for a CMIS source, so a document that only a group can read is found by nobody.
 - `cmis` (the URL) is an optional field of `openarch-app.yaml`, so `schemaVersion` stays 2. The other settings are in `.env.local` only.
+
+## CMIS and filesystem together
+
+`init --cmis-env <file> --filesystem <folder>` makes one setup with both sources. Upstream runs one connector in `plugin-batch-ingester` (`CONNECTOR_SOURCE_TYPE`, and the one jar that `connector-init` copies), so the plugin adds a second ingester for the filesystem source:
+
+- `plugin-batch-ingester` runs CMIS: `.env.local` has `CONNECTOR_SOURCE_TYPE=cmis`, the `CMIS_*` settings and the filesystem settings (`CONNECTOR_HOST_PATH`, `FILESYSTEM_READ_PRINCIPALS`), which the CMIS connector never reads.
+- `compose.override.yaml` adds `connector-init-filesystem` and `plugin-batch-ingester-filesystem`. They `extends` the upstream services, so they get every upstream setting, and override only `CONNECTOR_SOURCE_TYPE=filesystem`, the port (`<bind IP>:9097`), `CONNECTOR_ROOTS` (empty: it is for CMIS), and their own jar and state volumes (`connector-jars-filesystem`, `connector-state-filesystem`). `ports`, `volumes` and `depends_on` use `!override`, because `extends` merges lists.
+- Both ingesters write to the same Hyland OpenArch, with their own source ids (`cmis:<id>` and `filesystem:filesystem`). The RAG service finds every connector source by itself, so one question gets answers from both, each with its own readers.
+- `sync` calls both sync APIs with the same sync account, CMIS first. Its JSON output is the object of one source as before, and an array with two.
 
 ## Existing Alfresco
 

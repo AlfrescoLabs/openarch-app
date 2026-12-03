@@ -39,8 +39,8 @@ var profileMemory = map[string]memory{
 // of both instances to 13.5 GB in total.
 var alfresco2Memory = memory{8 * gib, 10 * gib}
 
-// connectorMemory is added for a connector source: plugin-batch-ingester, one
-// more JVM.
+// connectorMemory is added for each connector source: an ingester, one more
+// JVM.
 var connectorMemory = memory{1 * gib, 2 * gib}
 
 const installDockerFix = "Install Docker Desktop: https://docs.docker.com/get-started/get-docker/"
@@ -198,10 +198,8 @@ func checkMemory(ctx context.Context, s *state) Result {
 		need.min += alfresco2Memory.min
 		need.recommended += alfresco2Memory.recommended
 	}
-	if s.opts.Connector {
-		need.min += connectorMemory.min
-		need.recommended += connectorMemory.recommended
-	}
+	need.min += int64(s.opts.Connectors) * connectorMemory.min
+	need.recommended += int64(s.opts.Connectors) * connectorMemory.recommended
 	mem := fmt.Sprintf("%.1f GiB available to Docker", float64(info.MemTotal)/gib)
 	fix := fmt.Sprintf("Give Docker at least %d GiB of memory (Docker Desktop: Settings > Resources), or use fewer sources.", need.recommended/gib)
 	switch {

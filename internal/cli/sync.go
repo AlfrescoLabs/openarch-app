@@ -12,15 +12,16 @@ func newSyncCmd(app *App) *cobra.Command {
 	opts := setup.SyncOptions{Timeout: 1800}
 	cmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Read the filesystem or CMIS source into App for OpenArch",
-		Long: `Start a sync of the connector source (init --filesystem or --cmis-env) and
-wait until it ends. The sync reads every file of the folder or every document
-of the CMIS repository, and the stack makes the embeddings of new and changed
-ones. Nothing syncs by itself: run sync again after a change.
+		Short: "Read the filesystem and CMIS sources into App for OpenArch",
+		Long: `Start a sync of each connector source (init --cmis-env, --filesystem, or both)
+and wait until it ends. The sync reads every document of the CMIS repository
+and every file of the folder, and the stack makes the embeddings of new and
+changed ones. Nothing syncs by itself: run sync again after a change.
 
-sync calls the sync API of the running stack on port 9096, with the account in
-.env.local. It prints the counts of the job. Exit code 4 means the job failed,
-a file failed, or the job still runs after --timeout seconds.`,
+sync calls the sync API of the running stack, with the account in .env.local:
+port 9096, and port 9097 for the filesystem source of a setup that has both.
+It prints the counts of each job, CMIS first. Exit code 4 means a job failed,
+a file failed, or a job still runs after --timeout seconds.`,
 		Example: `  openarch app sync
   openarch app sync --dir ./my-app --output json`,
 		Args: noArgs,
@@ -36,7 +37,7 @@ a file failed, or the job still runs after --timeout seconds.`,
 			if err := app.Printer.Print(res); err != nil {
 				return err
 			}
-			if !res.OK {
+			if !res.OK() {
 				return output.Exit(output.ExitUnhealthy, "the sync failed")
 			}
 			return nil

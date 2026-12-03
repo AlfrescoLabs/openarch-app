@@ -286,7 +286,9 @@ func TestMemoryByProfile(t *testing.T) {
 		f := newFake()
 		f.infoJSON = info(c.mem)
 		o := opts()
-		o.Connector = c.filesystem
+		if c.filesystem {
+			o.Connectors = 1
+		}
 		var err error
 		if o.Sources, err = stack.SourcesOf(c.profile, c.extras); err != nil {
 			t.Fatal(err)

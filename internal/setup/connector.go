@@ -22,11 +22,10 @@ const (
 )
 
 // checkConnector returns a usage error when the connector sources of c, with
-// a CMIS source when cmis is set, do not fit together or with the other
-// sources. Upstream runs one connector in
-// plugin-batch-ingester. With two Alfresco instances, the sample UI sends one
-// login for each Alfresco source and none for a connector source, so the RAG
-// service finds none of its documents.
+// a CMIS source when cmis is set, do not fit with the other sources. With two
+// Alfresco instances, the sample UI sends one login for each Alfresco source
+// and none for a connector source, so the RAG service finds none of its
+// documents.
 func checkConnector(c Config, cmis bool) error {
 	cmis = cmis || c.CMIS != ""
 	if !cmis && c.Filesystem == "" {
@@ -36,10 +35,7 @@ func checkConnector(c Config, cmis bool) error {
 	if cmis {
 		flag, name = "--cmis-env", "CMIS"
 	}
-	switch {
-	case cmis && c.Filesystem != "":
-		return output.Usage("--filesystem and --cmis-env cannot be combined", "Upstream runs one connector source in a setup. Choose one of them.")
-	case c.Alfresco >= 2 && c.SampleUI:
+	if c.Alfresco >= 2 && c.SampleUI {
 		return output.Usage(flag+" does not work with --alfresco 2 --sample-ui",
 			"With two Alfresco instances, the sample UI does not find the documents of a "+name+" source. Leave out --sample-ui or use one Alfresco.")
 	}
@@ -109,44 +105,111 @@ type syncJob struct {
 	Deleted    int    `json:"deletedCount"`
 }
 
-// Sync starts a sync of the connector source and waits until it ends.
-// plugin-batch-ingester has no schedule: a sync runs only when its API is
-// called, with the sync account of .env.local.
-func Sync(ctx context.Context, env Env, s Setup, opts SyncOptions) (SyncResult, error) {
-	res := SyncResult{Source: s.Config.Filesystem}
-	if s.Config.CMIS != "" {
-		res.Source = s.Config.CMIS
+// SyncResults are the outcomes of Sync, one for each connector source: CMIS
+// first, then the filesystem source. JSON output keeps the object of a single
+// source as it is, and is an array with two sources.
+type SyncResults []SyncResult
+
+// OK reports whether every sync ended well.
+func (r SyncResults) OK() bool {
+	for _, x := range r {
+		if !x.OK {
+			return false
+		}
 	}
-	if s.Config.Connector() == "" {
-		return res, output.Usage("the setup has no filesystem or CMIS source",
+	return len(r) > 0
+}
+
+// WriteText writes one line for each source.
+func (r SyncResults) WriteText(w io.Writer) error {
+	for _, x := range r {
+		if err := x.WriteText(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MarshalJSON writes a single result as an object, as before a setup could
+// have two connector sources.
+func (r SyncResults) MarshalJSON() ([]byte, error) {
+	if len(r) == 1 {
+		return json.Marshal(r[0])
+	}
+	return json.Marshal([]SyncResult(r))
+}
+
+// syncTarget is the ingester of one connector source.
+type syncTarget struct {
+	source, service string
+	port            int
+}
+
+// syncTargets returns the ingesters of the connector sources of c.
+func syncTargets(c Config) []syncTarget {
+	var t []syncTarget
+	if c.CMIS != "" {
+		t = append(t, syncTarget{c.CMIS, "plugin-batch-ingester", stack.ConnectorPort})
+	}
+	if c.Filesystem != "" {
+		f := syncTarget{c.Filesystem, "plugin-batch-ingester", stack.ConnectorPort}
+		if c.SecondConnector() {
+			f.service, f.port = SecondConnectorService, stack.SecondConnectorPort
+		}
+		t = append(t, f)
+	}
+	return t
+}
+
+// Sync syncs each connector source in turn and waits until its job ends. The
+// ingesters have no schedule: a sync runs only when their API is called, with
+// the sync account of .env.local. A failed job does not stop the next source.
+func Sync(ctx context.Context, env Env, s Setup, opts SyncOptions) (SyncResults, error) {
+	targets := syncTargets(s.Config)
+	if len(targets) == 0 {
+		return nil, output.Usage("the setup has no filesystem or CMIS source",
 			"Create a setup with one: openarch app init --filesystem <folder> --filesystem-reader <user>, or --cmis-env <file>.")
 	}
 	values, err := s.env()
 	if err != nil {
-		return res, err
+		return nil, err
 	}
 	user, password := values[syncUserKey], values[syncPasswordKey]
 	if user == "" || password == "" {
-		return res, output.Usage(fmt.Sprintf("%s has no %s or %s", EnvFile, syncUserKey, syncPasswordKey), "")
+		return nil, output.Usage(fmt.Sprintf("%s has no %s or %s", EnvFile, syncUserKey, syncPasswordKey), "")
 	}
 	interval := opts.Interval
 	if interval == 0 {
 		interval = 2 * time.Second
 	}
-	api := fmt.Sprintf("http://%s:%d/api/sync", contextHost(s.Config.BindIP), stack.ConnectorPort)
-	job, err := syncCall(ctx, env, http.MethodPost, api+"/configured", user, password)
-	deadline := time.Now().Add(time.Duration(opts.Timeout) * time.Second)
+	var results SyncResults
+	for _, t := range targets {
+		res, err := syncOne(ctx, env, contextHost(s.Config.BindIP), t, user, password, interval, opts.Timeout)
+		if err != nil {
+			return results, err
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
+
+// syncOne starts a sync on the ingester of t and waits until it ends.
+func syncOne(ctx context.Context, env Env, host string, t syncTarget, user, password string, interval time.Duration, timeout int) (SyncResult, error) {
+	res := SyncResult{Source: t.source}
+	api := fmt.Sprintf("http://%s:%d/api/sync", host, t.port)
+	job, err := syncCall(ctx, env, t.service, http.MethodPost, api+"/configured", user, password)
+	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	for err == nil && job.Status == "RUNNING" {
 		if time.Now().After(deadline) {
-			return res, output.NewError(output.ExitUnhealthy, fmt.Sprintf("the sync job %s still runs after %d s", job.JobID, opts.Timeout),
-				"It goes on in the background. Run 'openarch app sync' again later, or see 'openarch app logs plugin-batch-ingester'.")
+			return res, output.NewError(output.ExitUnhealthy, fmt.Sprintf("the sync job %s still runs after %d s", job.JobID, timeout),
+				"It goes on in the background. Run 'openarch app sync' again later, or see 'openarch app logs "+t.service+"'.")
 		}
 		select {
 		case <-ctx.Done():
 			return res, ctx.Err()
 		case <-time.After(interval):
 		}
-		job, err = syncCall(ctx, env, http.MethodGet, api+"/status/"+url.PathEscape(job.JobID), user, password)
+		job, err = syncCall(ctx, env, t.service, http.MethodGet, api+"/status/"+url.PathEscape(job.JobID), user, password)
 	}
 	if err != nil {
 		return res, err
@@ -157,8 +220,8 @@ func Sync(ctx context.Context, env Env, s Setup, opts SyncOptions) (SyncResult, 
 	return res, nil
 }
 
-// syncCall calls the sync API and returns its job.
-func syncCall(ctx context.Context, env Env, method, u, user, password string) (syncJob, error) {
+// syncCall calls the sync API of service and returns its job.
+func syncCall(ctx context.Context, env Env, service, method, u, user, password string) (syncJob, error) {
 	var job syncJob
 	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
@@ -167,7 +230,7 @@ func syncCall(ctx context.Context, env Env, method, u, user, password string) (s
 	req.SetBasicAuth(user, password)
 	resp, err := env.HTTP.Do(req)
 	if err != nil {
-		return job, output.NewError(output.ExitUnhealthy, fmt.Sprintf("the sync API of plugin-batch-ingester does not answer: %v", err),
+		return job, output.NewError(output.ExitUnhealthy, fmt.Sprintf("the sync API of %s does not answer: %v", service, err),
 			"Start the stack with 'openarch app up', then check 'openarch app status'.")
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -176,10 +239,10 @@ func syncCall(ctx context.Context, env Env, method, u, user, password string) (s
 		return job, output.NewError(output.ExitAuth, "the sync API refused the account in "+EnvFile,
 			fmt.Sprintf("Check %s and %s in %s, then run 'openarch app up' so that the container gets them.", syncUserKey, syncPasswordKey, EnvFile))
 	case resp.StatusCode != http.StatusOK:
-		return job, output.NewError(output.ExitRemote, fmt.Sprintf("the sync API answered %s to %s %s", resp.Status, method, req.URL.Path), "See 'openarch app logs plugin-batch-ingester'.")
+		return job, output.NewError(output.ExitRemote, fmt.Sprintf("the sync API answered %s to %s %s", resp.Status, method, req.URL.Path), "See 'openarch app logs "+service+"'.")
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&job); err != nil || job.JobID == "" {
-		return job, output.NewError(output.ExitRemote, "the sync API sent no job for "+req.URL.Path, "See 'openarch app logs plugin-batch-ingester'.")
+		return job, output.NewError(output.ExitRemote, "the sync API sent no job for "+req.URL.Path, "See 'openarch app logs "+service+"'.")
 	}
 	return job, nil
 }

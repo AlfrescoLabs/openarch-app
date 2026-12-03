@@ -89,16 +89,32 @@ func (c Config) Profile() string {
 	return c.Sources.Profile()
 }
 
-// Connector returns the upstream connector of the setup: "filesystem",
-// "cmis", or empty for none. plugin-batch-ingester runs it.
+// Connector returns the upstream connector that plugin-batch-ingester runs:
+// "cmis", "filesystem", or empty for none. A setup with both runs CMIS there,
+// and the filesystem source in a second ingester (see SecondConnector).
 func (c Config) Connector() string {
 	switch {
-	case c.Filesystem != "":
-		return "filesystem"
 	case c.CMIS != "":
 		return "cmis"
+	case c.Filesystem != "":
+		return "filesystem"
 	}
 	return ""
+}
+
+// SecondConnector reports whether the setup has both connector sources, so
+// that the filesystem source runs in the second ingester.
+func (c Config) SecondConnector() bool { return c.CMIS != "" && c.Filesystem != "" }
+
+// Connectors returns the number of connector sources of the setup (0 to 2).
+func (c Config) Connectors() int {
+	n := 0
+	for _, s := range []string{c.CMIS, c.Filesystem} {
+		if s != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // Load reads openarch-app.yaml from the setup folder dir. A file of an older

@@ -60,6 +60,9 @@ const (
 	// ConnectorPort publishes plugin-batch-ingester (CONNECTOR_PORT). Its sync
 	// API is the only way to start a sync: the proxy does not route to it.
 	ConnectorPort = 9096
+	// SecondConnectorPort publishes the second connector ingester, which runs
+	// the filesystem source of a setup that also has a CMIS source.
+	SecondConnectorPort = 9097
 )
 
 // The upstream repository and the commit that every setup uses.
@@ -212,11 +215,11 @@ func ValidProfile(p string) error {
 	return output.Usage(fmt.Sprintf("unknown profile %q", p), "Valid profiles: "+strings.Join(Profiles, ", ")+".")
 }
 
-// HostPorts returns the host ports that a setup with profile and extras, and
-// with or without the sample UI and a connector source, publishes. Every
-// profile publishes the same base ports, and the Nuxeo profiles publish Nuxeo
-// too.
-func HostPorts(profile string, extras []string, sampleUI, connector bool) []int {
+// HostPorts returns the host ports that a setup with profile and extras, with
+// or without the sample UI, and with connectors connector sources (0 to 2),
+// publishes. Every profile publishes the same base ports, and the Nuxeo
+// profiles publish Nuxeo too.
+func HostPorts(profile string, extras []string, sampleUI bool, connectors int) []int {
 	ports := []int{ProxyPort, ProxyHTTPSPort, OpenArchPort}
 	if NeedsNuxeo(profile) {
 		ports = append(ports, NuxeoPort)
@@ -227,8 +230,11 @@ func HostPorts(profile string, extras []string, sampleUI, connector bool) []int 
 	if sampleUI {
 		ports = append(ports, SampleUIPort)
 	}
-	if connector {
+	if connectors > 0 {
 		ports = append(ports, ConnectorPort)
+	}
+	if connectors > 1 {
+		ports = append(ports, SecondConnectorPort)
 	}
 	return ports
 }

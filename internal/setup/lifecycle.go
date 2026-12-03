@@ -101,8 +101,12 @@ func (s Setup) Endpoints() []Endpoint {
 	if s.Config.Alfresco >= 2 {
 		e = append(e, Endpoint{"Second Alfresco (alfresco-2)", fmt.Sprintf("%s:%d/", base, stack.Alfresco2Port)})
 	}
-	if s.Config.Connector() != "" {
-		e = append(e, Endpoint{"Sync API of the " + s.Config.Connector() + " source (openarch app sync)", fmt.Sprintf("%s:%d/api/sync/", base, stack.ConnectorPort)})
+	for _, t := range syncTargets(s.Config) {
+		name := "filesystem"
+		if t.source == s.Config.CMIS {
+			name = "cmis"
+		}
+		e = append(e, Endpoint{"Sync API of the " + name + " source (openarch app sync)", fmt.Sprintf("%s:%d/api/sync/", base, t.port)})
 	}
 	return e
 }

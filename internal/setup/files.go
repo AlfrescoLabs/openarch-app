@@ -281,12 +281,63 @@ func renderOverride(c Config) []byte {
 		}
 	}
 	b.WriteString("  rag-service:\n    environment:\n" + strings.Join(ragEnv, "\n") + "\n" + ragNetworks)
+	if c.SecondConnector() {
+		b.WriteString(secondConnector)
+	}
 	b.WriteString("volumes:\n  " + openArchVolume + ":\n")
+	if c.SecondConnector() {
+		b.WriteString("  " + secondConnectorJars + ":\n  " + secondConnectorState + ":\n")
+	}
 	if c.AlfrescoCompose != "" {
 		fmt.Fprintf(&b, "networks:\n  %s:\n    external: true\n", SharedNetwork)
 	}
 	return []byte(b.String())
 }
+
+// SecondConnectorService runs the filesystem source of a setup that also has
+// a CMIS source: plugin-batch-ingester runs one connector, CMIS here.
+const SecondConnectorService = "plugin-batch-ingester-filesystem"
+
+// The jar and state volumes of the second ingester. Upstream fills the jar
+// volume of an ingester with the one connector of CONNECTOR_SOURCE_TYPE.
+const (
+	secondConnectorInit  = "connector-init-filesystem"
+	secondConnectorJars  = "connector-jars-filesystem"
+	secondConnectorState = "connector-state-filesystem"
+)
+
+// secondConnector holds the services of the second ingester. They extend the
+// upstream ones, so they get every upstream setting, and differ only in the
+// connector, the port and the volumes. extends paths start at upstream/.
+// CONNECTOR_ROOTS is for the CMIS source only.
+var secondConnector = fmt.Sprintf(`  %[1]s:
+    extends:
+      file: compose.content-lake.yaml
+      service: connector-init
+    environment:
+      CONNECTOR_SOURCE_TYPE: filesystem
+    volumes: !override
+      - "${CONNECTOR_PLUGIN_PATH:-./connectors}:/user-connectors:ro"
+      - %[2]s:/out
+  %[4]s:
+    extends:
+      file: compose.content-lake.yaml
+      service: plugin-batch-ingester
+    ports: !override
+      - "${BIND_IP:-127.0.0.1}:%[5]d:9096"
+    environment:
+      CONNECTOR_SOURCE_TYPE: filesystem
+      CONNECTOR_ROOTS: ""
+    volumes: !override
+      - "${CONNECTOR_HOST_PATH:-./filesystem-data}:/data/connector:ro"
+      - %[2]s:/opt/content-lake/connectors:ro
+      - %[3]s:/var/lib/content-lake/connector
+    depends_on: !override
+      hxpr-app:
+        condition: service_healthy
+      %[1]s:
+        condition: service_completed_successfully
+`, secondConnectorInit, secondConnectorJars, secondConnectorState, SecondConnectorService, stack.SecondConnectorPort)
 
 // The OpenArch data volume and the service that sets its owner.
 const (

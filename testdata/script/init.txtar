@@ -67,8 +67,6 @@ stdin empty.txt
 stderr 'the CMIS password is empty'
 ! exec openarch-app init --cmis-password-stdin
 stderr '--cmis-password-stdin needs --cmis-env'
-! exec openarch-app init --cmis-env cmis.env --filesystem shared --filesystem-everyone
-stderr '--filesystem and --cmis-env cannot be combined'
 ! exists openarch-app
 
 # --alfresco-env replaces the bundled Alfresco, with no other source.

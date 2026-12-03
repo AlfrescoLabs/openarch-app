@@ -71,8 +71,10 @@ in the file, or OPENARCH_APP_CMIS_PASSWORD, or the first line of stdin with
 CMIS permissions: users and everyone, not groups. 'openarch app sync' reads
 the repository.
 
-A setup has at most one of --filesystem and --cmis-env. Neither works with
---alfresco 2 --sample-ui: that sample UI does not find their documents.
+--cmis-env and --filesystem work together: the RAG service then answers from
+the CMIS repository, the folder and the other sources of the setup, and
+'openarch app sync' reads both. Neither works with --alfresco 2 --sample-ui:
+that sample UI does not find their documents.
 
 --alfresco-env uses an Alfresco that you already run (25.x or later) instead
 of the bundled one, with --alfresco 1 --nuxeo 0. The file holds KEY=value
@@ -99,6 +101,8 @@ changes for that project, and makes them with --apply.`,
     --alfresco-name "Northgate Branch" --alfresco-name "Northgate Head Office"
   openarch app init --filesystem ~/Documents/shared \
     --filesystem-reader jim --filesystem-reader dwight
+  openarch app init --cmis-env cmis.env --filesystem ~/Documents/shared \
+    --filesystem-reader jim   # a CMIS repository and a folder
   openarch app init --alfresco-env alfresco.env   # an Alfresco you already run
   openarch app init --alfresco-compose ~/alfresco  # the same, on Docker Compose
   openarch app init ./my-app --llm-model ai/qwen2.5 --output json

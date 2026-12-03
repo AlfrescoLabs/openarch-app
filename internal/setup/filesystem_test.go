@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -73,7 +74,7 @@ func TestCheckConnector(t *testing.T) {
 	}{
 		{Config{Sources: stack.Sources{Alfresco: 2}, SampleUI: true, Filesystem: "/data"}, "--filesystem does not work with --alfresco 2 --sample-ui"},
 		{Config{Sources: stack.Sources{Alfresco: 2}, SampleUI: true, CMIS: "http://cmis"}, "--cmis-env does not work with --alfresco 2 --sample-ui"},
-		{Config{Sources: stack.Sources{Alfresco: 1}, Filesystem: "/data", CMIS: "http://cmis"}, "cannot be combined"},
+		{Config{Sources: stack.Sources{Alfresco: 1}, Filesystem: "/data", CMIS: "http://cmis"}, ""},
 		{Config{Sources: stack.Sources{Alfresco: 2}, Filesystem: "/data"}, ""},
 		{Config{Sources: stack.Sources{Alfresco: 2}, SampleUI: true}, ""},
 		{Config{Sources: stack.Sources{Alfresco: 1, Nuxeo: 1}, SampleUI: true, CMIS: "http://cmis"}, ""},
@@ -214,10 +215,11 @@ func TestSync(t *testing.T) {
 	s := syncSetup(t)
 	api := &fakeSyncAPI{statuses: []string{"RUNNING", "COMPLETED"}}
 	env := Env{HTTP: &http.Client{Transport: api}}
-	res, err := Sync(context.Background(), env, s, SyncOptions{Timeout: 60, Interval: time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
+	all, err := Sync(context.Background(), env, s, SyncOptions{Timeout: 60, Interval: time.Millisecond})
+	if err != nil || len(all) != 1 {
+		t.Fatal(all, err)
 	}
+	res := all[0]
 	if !res.OK || res.JobID != "j1" || res.Discovered != 3 || res.Synced != 2 || res.Skipped != 1 || res.Source != "/data" {
 		t.Errorf("result = %+v", res)
 	}
@@ -232,12 +234,16 @@ func TestSync(t *testing.T) {
 
 	// A failed job is a result, not an error.
 	api = &fakeSyncAPI{statuses: []string{"FAILED"}}
-	res, err = Sync(context.Background(), Env{HTTP: &http.Client{Transport: api}}, s, SyncOptions{Timeout: 60, Interval: time.Millisecond})
-	if err != nil || res.OK || res.Status != "FAILED" {
-		t.Errorf("failed job: %+v, %v", res, err)
+	all, err = Sync(context.Background(), Env{HTTP: &http.Client{Transport: api}}, s, SyncOptions{Timeout: 60, Interval: time.Millisecond})
+	if err != nil || all.OK() || all[0].Status != "FAILED" {
+		t.Errorf("failed job: %+v, %v", all, err)
+	}
+	// One source keeps the JSON object of earlier releases.
+	if j, err := json.Marshal(all); err != nil || !strings.HasPrefix(string(j), `{"source":"/data"`) {
+		t.Errorf("json = %s, %v", j, err)
 	}
 	var b strings.Builder
-	if err := res.WriteText(&b); err != nil || !strings.HasPrefix(b.String(), "Sync FAILED for /data: 3 found") {
+	if err := all.WriteText(&b); err != nil || !strings.HasPrefix(b.String(), "Sync FAILED for /data: 3 found") {
 		t.Errorf("text = %q", b.String())
 	}
 }
@@ -267,5 +273,63 @@ func TestSyncErrors(t *testing.T) {
 	plain := newSetup(t, Config{Sources: srcOf("alfresco"), Context: "app"})
 	if _, err := Sync(context.Background(), Env{}, plain, opts); output.CodeOf(err) != output.ExitUsage || !strings.Contains(err.Error(), "no filesystem or CMIS source") {
 		t.Errorf("no filesystem: %v", err)
+	}
+}
+
+func TestSyncBoth(t *testing.T) {
+	s := newSetup(t, Config{Sources: srcOf("alfresco"), Context: "app", Filesystem: "/data", CMIS: "http://cmis"})
+	f, err := os.OpenFile(filepath.Join(s.Dir, EnvFile), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("CONNECTOR_SYNC_USERNAME=sync\nCONNECTOR_SYNC_PASSWORD=secret\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	api := &fakeSyncAPI{statuses: []string{"COMPLETED", "COMPLETED"}}
+	all, err := Sync(context.Background(), Env{HTTP: &http.Client{Transport: api}}, s, SyncOptions{Timeout: 60, Interval: time.Millisecond})
+	if err != nil || len(all) != 2 || !all.OK() || all[0].Source != "http://cmis" || all[1].Source != "/data" {
+		t.Fatalf("results = %+v, %v", all, err)
+	}
+	want := []string{
+		"POST http://127.0.0.1:9096/api/sync/configured sync:secret",
+		"GET http://127.0.0.1:9096/api/sync/status/j1 sync:secret",
+		"POST http://127.0.0.1:9097/api/sync/configured sync:secret",
+		"GET http://127.0.0.1:9097/api/sync/status/j1 sync:secret",
+	}
+	if strings.Join(api.requests, "\n") != strings.Join(want, "\n") {
+		t.Errorf("requests:\n%s", strings.Join(api.requests, "\n"))
+	}
+	if j, err := json.Marshal(all); err != nil || !strings.HasPrefix(string(j), `[{"source":"http://cmis"`) {
+		t.Errorf("json = %s, %v", j, err)
+	}
+	var urls []string
+	for _, e := range s.Endpoints() {
+		urls = append(urls, e.Name+" "+e.URL)
+	}
+	got := strings.Join(urls, "\n")
+	if !strings.Contains(got, "cmis source (openarch app sync) http://127.0.0.1:9096/api/sync/") ||
+		!strings.Contains(got, "filesystem source (openarch app sync) http://127.0.0.1:9097/api/sync/") {
+		t.Errorf("endpoints:\n%s", got)
+	}
+}
+
+func TestOverrideSecondConnector(t *testing.T) {
+	one := string(renderOverride(Config{Sources: srcOf("alfresco"), CMIS: "http://cmis"}))
+	if strings.Contains(one, SecondConnectorService) {
+		t.Errorf("one connector has a second ingester:\n%s", one)
+	}
+	both := string(renderOverride(Config{Sources: srcOf("alfresco"), CMIS: "http://cmis", Filesystem: "/data"}))
+	for _, want := range []string{
+		"  connector-init-filesystem:\n    extends:\n      file: compose.content-lake.yaml\n      service: connector-init\n",
+		"  plugin-batch-ingester-filesystem:\n    extends:\n      file: compose.content-lake.yaml\n      service: plugin-batch-ingester\n",
+		"    ports: !override\n      - \"${BIND_IP:-127.0.0.1}:9097:9096\"\n",
+		"      CONNECTOR_SOURCE_TYPE: filesystem\n      CONNECTOR_ROOTS: \"\"\n",
+		"      - connector-jars-filesystem:/opt/content-lake/connectors:ro\n      - connector-state-filesystem:/var/lib/content-lake/connector\n",
+		"volumes:\n  hxpr-data:\n  connector-jars-filesystem:\n  connector-state-filesystem:\n",
+	} {
+		if !strings.Contains(both, want) {
+			t.Errorf("override has no %q:\n%s", want, both)
+		}
 	}
 }

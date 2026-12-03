@@ -202,8 +202,16 @@ func Init(ctx context.Context, env Env, opts InitOptions) (InitResult, error) {
 		return InitResult{}, err
 	}
 	if opts.CMISEnv != "" {
-		if source, err = cmisSource(&c, opts.CMISEnv, opts.CMISPassword); err != nil {
+		cmis, err := cmisSource(&c, opts.CMISEnv, opts.CMISPassword)
+		if err != nil {
 			return InitResult{}, err
+		}
+		// With both sources, .env.local has the settings of both.
+		if source == nil {
+			source = map[string]string{}
+		}
+		for k, v := range cmis {
+			source[k] = v
 		}
 	}
 	existing, err := alfrescoSource(&c, opts.AlfrescoEnv)
@@ -327,10 +335,12 @@ func nextSteps(c Config, dir string) []string {
 		steps = append(steps, "openarch app alfresco-module ./alfresco-module"+flag+"   (then install it in the existing Alfresco and restart it)")
 	}
 	steps = append(steps, up)
-	switch c.Connector() {
-	case "filesystem":
+	switch {
+	case c.SecondConnector():
+		steps = append(steps, "openarch app sync"+flag+"   (reads the CMIS repository and the folder; run it again after a change)")
+	case c.Filesystem != "":
 		steps = append(steps, "openarch app sync"+flag+"   (reads the folder; run it again after a change)")
-	case "cmis":
+	case c.CMIS != "":
 		steps = append(steps, "openarch app sync"+flag+"   (reads the CMIS repository; run it again after a change)")
 	}
 	return steps

@@ -54,9 +54,9 @@ type Options struct {
 	// Sources are the Alfresco and Nuxeo instances. They set the memory
 	// threshold and whether the nuxeo-deployment check runs.
 	Sources stack.Sources
-	// Connector adds a connector source (filesystem or CMIS) to the memory
-	// threshold.
-	Connector      bool
+	// Connectors is the number of connector sources (filesystem, CMIS) that
+	// add to the memory threshold: each one runs an ingester.
+	Connectors     int
 	LLMModel       string
 	EmbeddingModel string
 	// ModelURL is Docker Model Runner as seen from the host.

@@ -47,11 +47,12 @@ Checks: docker.cli, docker.daemon, docker.compose, docker.memory, git.cli,
 model.runner, model.backend, model.url, model.embedding, model.chat, port.<n>
 (one for each port), nuxeo.deployment (with --nuxeo 1), openarch.cli.
 
-The default ports are ` + ports(stack.HostPorts("alfresco", nil, false, false)) + ` (the proxy and Hyland OpenArch), plus
+The default ports are ` + ports(stack.HostPorts("alfresco", nil, false, 0)) + ` (the proxy and Hyland OpenArch), plus
 ` + ports([]int{stack.NuxeoPort}) + ` (Nuxeo) with --nuxeo 1,
 ` + ports([]int{stack.Alfresco2Port, stack.Alfresco2HTTPSPort}) + ` (the second Alfresco) with --alfresco 2, and
 ` + ports([]int{stack.SampleUIPort}) + ` (the sample UI) with --sample-ui, and
-` + ports([]int{stack.ConnectorPort}) + ` (the sync API of a connector source) with --filesystem or --cmis.
+` + ports([]int{stack.ConnectorPort}) + ` (the sync API of a connector source) with --filesystem or --cmis, and
+` + ports([]int{stack.SecondConnectorPort}) + ` (the sync API of the filesystem source) with both.
 The memory thresholds are estimates.`,
 		Example: `  openarch app doctor
   openarch app doctor --alfresco 2 --nuxeo 1 --dir ./my-app
@@ -66,9 +67,13 @@ The memory thresholds are estimates.`,
 				return err
 			}
 			opts.Sources = sources
-			opts.Connector = filesystem || cmis
+			for _, on := range []bool{filesystem, cmis} {
+				if on {
+					opts.Connectors++
+				}
+			}
 			if len(opts.Ports) == 0 {
-				opts.Ports = stack.HostPorts(sources.Profile(), sources.Extras(), sampleUI, filesystem || cmis)
+				opts.Ports = stack.HostPorts(sources.Profile(), sources.Extras(), sampleUI, opts.Connectors)
 			}
 			opts.OpenArchBin = os.Getenv(envBin)
 			report, err := doctor.Run(cmd.Context(), app.doctorEnv(), opts)
