@@ -100,6 +100,8 @@ openarch app init --model-url http://localhost:8085 --embedding-model mxbai-embe
 
 The checks were tested with llama.cpp 0.7.0 on macOS with Docker Desktop. Ollama and Linux are not tested yet.
 
+`--openarch-port` publishes the bundled Hyland OpenArch on another host port than 8090, for example when a workspace of the CLI for OpenArch already uses 8090. `doctor` takes the same flag.
+
 `--alfresco` and `--nuxeo` say how many instances of each source the setup runs (default: one Alfresco). A setup has at most two Alfresco instances and one Nuxeo:
 
 ```sh
@@ -152,6 +154,33 @@ openarch app sync
 Neither works with `--alfresco 2 --sample-ui`, because that sample UI does not find their documents.
 
 `doctor` takes the same flags. There, `--filesystem` and `--cmis` take no value: they add the port and memory of each source.
+
+<a id="more-connector-sources"></a>**More connector sources.** `--sources` reads a YAML list of sources instead of `--cmis-env` and `--filesystem`. A setup can have several folders, each with its own readers, and one CMIS repository, 8 sources at most:
+
+```yaml
+sources:
+  - type: cmis
+    id: sales                  # source id: a-z, 0-9 and -, 1 to 40 characters, unique
+    env: cmis-sales.env        # the same keys as --cmis-env
+  - type: filesystem
+    id: contracts
+    path: ~/Documents/contracts
+    readers: [jim, dwight]     # or: everyone: true
+  - type: filesystem
+    id: hr
+    path: ~/Documents/hr
+    readers: [toby]
+```
+
+```sh
+openarch app doctor --sources sources.yaml
+openarch app init --sources sources.yaml
+openarch app up
+openarch app sync                    # every source, in the order of the file
+openarch app sync --source contracts # one source
+```
+
+Relative paths in the file start at its folder. The `id` is the source id that the documents keep. Each source runs its own ingester: the first on port 9096, the next ones on 9097, 9098 and so on. `openarch-app.yaml` keeps the service and port of each source. The CMIS settings go to `.env.local` with the id in the key, for example `SOURCE_SALES_CMIS_PASSWORD`. `--sources` does not work with `--cmis-env`, `--filesystem` or `--alfresco 2 --sample-ui`. With more than one source, the JSON output of `sync` is an array.
 
 `--alfresco-env` uses an Alfresco that you already run (25.x or later) instead of the bundled one. The plugin never changes that Alfresco. You install the repository module there yourself, and `up` checks it:
 

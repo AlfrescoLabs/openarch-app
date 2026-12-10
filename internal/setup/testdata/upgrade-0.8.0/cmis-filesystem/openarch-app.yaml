@@ -1,0 +1,11 @@
+# App for OpenArch setup, written by 'openarch app init'. It holds no secrets.
+schemaVersion: 2
+upstream: 904399cc68e3e3704e1fd4ebba34e60f7d2f9eef
+alfresco: 1
+nuxeo: 0
+llmModel: local/olmo3-7b-instruct:Q4_K_M
+embeddingModel: ai/mxbai-embed-large
+bindIP: 127.0.0.1
+context: app
+filesystem: /tmp/shares/contracts
+cmis: http://host.docker.internal:8080/alfresco/api/-default-/public/cmis/versions/1.1/browser

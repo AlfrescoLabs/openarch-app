@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/AlfrescoLabs/openarch-app/internal/output"
@@ -43,7 +45,9 @@ func checkConnector(c Config, cmis bool) error {
 }
 
 // connectorValues returns the .env.local values that every connector source
-// of c needs. The sync API binds to the bind IP.
+// of c needs. The sync API binds to the bind IP. A setup of 'init --sources'
+// has the source type and the port of each ingester in the override, so it
+// gets only the sync account here.
 func connectorValues(c Config) (map[string]string, error) {
 	// Upstream has no sync account to keep, so it is random also with
 	// --default-secrets.
@@ -52,16 +56,20 @@ func connectorValues(c Config) (map[string]string, error) {
 		return nil, err
 	}
 	v := map[string]string{
-		"CONNECTOR_SOURCE_TYPE": c.Connector(),
-		"CONNECTOR_PORT":        fmt.Sprintf("%s:%d", c.BindIP, stack.ConnectorPort),
-		syncUserKey:             syncUser,
-		syncPasswordKey:         password,
+		syncUserKey:     syncUser,
+		syncPasswordKey: password,
+	}
+	if c.Connector() != "" {
+		v["CONNECTOR_SOURCE_TYPE"] = c.Connector()
+		v["CONNECTOR_PORT"] = fmt.Sprintf("%s:%d", c.BindIP, stack.ConnectorPort)
 	}
 	return v, nil
 }
 
 // SyncOptions select how Sync waits for the sync job.
 type SyncOptions struct {
+	// Source is the id of the one source to sync. Empty syncs them all.
+	Source string
 	// Timeout is the wait limit in seconds.
 	Timeout int
 	// Interval is the time between two status calls. Zero means 2 seconds.
@@ -70,6 +78,8 @@ type SyncOptions struct {
 
 // SyncResult is the outcome of Sync: the counts of the sync job.
 type SyncResult struct {
+	// ID is the source id, for a setup of 'init --sources' only.
+	ID string `json:"id,omitempty"`
 	// Source is the folder of the filesystem source, or the URL of the CMIS
 	// source.
 	Source     string `json:"source"`
@@ -89,8 +99,12 @@ func (r SyncResult) WriteText(w io.Writer) error {
 	if !r.OK {
 		verdict = "Sync FAILED for"
 	}
+	what := r.Source
+	if r.ID != "" {
+		what = r.ID + " (" + r.Source + ")"
+	}
 	_, err := fmt.Fprintf(w, "%s %s: %d found, %d synced, %d skipped, %d failed, %d deleted (job %s, %s).\n",
-		verdict, r.Source, r.Discovered, r.Synced, r.Skipped, r.Failed, r.Deleted, r.JobID, r.Status)
+		verdict, what, r.Discovered, r.Synced, r.Skipped, r.Failed, r.Deleted, r.JobID, r.Status)
 	return err
 }
 
@@ -105,9 +119,9 @@ type syncJob struct {
 	Deleted    int    `json:"deletedCount"`
 }
 
-// SyncResults are the outcomes of Sync, one for each connector source: CMIS
-// first, then the filesystem source. JSON output keeps the object of a single
-// source as it is, and is an array with two sources.
+// SyncResults are the outcomes of Sync, one for each connector source, in
+// the order of ConnectorSources. JSON output keeps the object of a single
+// source as it is, and is an array with more sources.
 type SyncResults []SyncResult
 
 // OK reports whether every sync ended well.
@@ -139,24 +153,22 @@ func (r SyncResults) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]SyncResult(r))
 }
 
-// syncTarget is the ingester of one connector source.
+// syncTarget is the ingester of one connector source. id is set for a setup
+// of 'init --sources' only.
 type syncTarget struct {
-	source, service string
-	port            int
+	id, source, service string
+	port                int
 }
 
 // syncTargets returns the ingesters of the connector sources of c.
 func syncTargets(c Config) []syncTarget {
 	var t []syncTarget
-	if c.CMIS != "" {
-		t = append(t, syncTarget{c.CMIS, "plugin-batch-ingester", stack.ConnectorPort})
-	}
-	if c.Filesystem != "" {
-		f := syncTarget{c.Filesystem, "plugin-batch-ingester", stack.ConnectorPort}
-		if c.SecondConnector() {
-			f.service, f.port = SecondConnectorService, stack.SecondConnectorPort
+	for _, s := range c.ConnectorSources() {
+		x := syncTarget{source: s.Source, service: s.Service, port: s.Port}
+		if len(c.ConnectorList) > 0 {
+			x.id = s.ID
 		}
-		t = append(t, f)
+		t = append(t, x)
 	}
 	return t
 }
@@ -169,6 +181,18 @@ func Sync(ctx context.Context, env Env, s Setup, opts SyncOptions) (SyncResults,
 	if len(targets) == 0 {
 		return nil, output.Usage("the setup has no filesystem or CMIS source",
 			"Create a setup with one: openarch app init --filesystem <folder> --filesystem-reader <user>, or --cmis-env <file>.")
+	}
+	if opts.Source != "" {
+		list := s.Config.ConnectorSources()
+		i := slices.IndexFunc(list, func(c Connector) bool { return c.ID == opts.Source })
+		if i < 0 {
+			ids := make([]string, len(list))
+			for j, c := range list {
+				ids[j] = c.ID
+			}
+			return nil, output.Usage("the setup has no source "+opts.Source, "Its sources: "+strings.Join(ids, ", ")+".")
+		}
+		targets = targets[i : i+1]
 	}
 	values, err := s.env()
 	if err != nil {
@@ -195,7 +219,7 @@ func Sync(ctx context.Context, env Env, s Setup, opts SyncOptions) (SyncResults,
 
 // syncOne starts a sync on the ingester of t and waits until it ends.
 func syncOne(ctx context.Context, env Env, host string, t syncTarget, user, password string, interval time.Duration, timeout int) (SyncResult, error) {
-	res := SyncResult{Source: t.source}
+	res := SyncResult{ID: t.id, Source: t.source}
 	api := fmt.Sprintf("http://%s:%d/api/sync", host, t.port)
 	job, err := syncCall(ctx, env, t.service, http.MethodPost, api+"/configured", user, password)
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)

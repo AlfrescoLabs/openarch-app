@@ -33,6 +33,9 @@ What the "Who may read" values mean:
   users and groups.
 - **From your app**: your application names the readers when it writes each document.
 
+One setup of App for OpenArch can have several folders, each with its own readers, and one CMIS
+repository: see [more connector sources](../README.md#more-connector-sources) in the README.
+
 ## Two ways to search
 
 - **App for OpenArch** (the first four rows): a person logs in with a source login, for example to

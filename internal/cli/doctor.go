@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/AlfrescoLabs/openarch-app/internal/doctor"
 	"github.com/AlfrescoLabs/openarch-app/internal/output"
+	"github.com/AlfrescoLabs/openarch-app/internal/setup"
 	"github.com/AlfrescoLabs/openarch-app/internal/stack"
 )
 
@@ -18,6 +20,8 @@ const envBin = "OPENARCH_BIN"
 func newDoctorCmd(app *App) *cobra.Command {
 	var sf sourceFlags
 	var sampleUI, filesystem, cmis bool
+	var openarchPort int
+	var sourcesFile string
 	opts := doctor.Options{
 		LLMModel:       stack.DefaultLLMModel,
 		EmbeddingModel: stack.DefaultEmbeddingModel,
@@ -53,11 +57,14 @@ The default ports are ` + ports(stack.HostPorts("alfresco", nil, false, 0)) + ` 
 ` + ports([]int{stack.SampleUIPort}) + ` (the sample UI) with --sample-ui, and
 ` + ports([]int{stack.ConnectorPort}) + ` (the sync API of a connector source) with --filesystem or --cmis, and
 ` + ports([]int{stack.SecondConnectorPort}) + ` (the sync API of the filesystem source) with both.
-The memory thresholds are estimates.`,
+--sources reads the sources file of init instead: one port from 9096 on, and
+the memory of one ingester, for each source. The memory thresholds are
+estimates.`,
 		Example: `  openarch app doctor
   openarch app doctor --alfresco 2 --nuxeo 1 --dir ./my-app
   openarch app doctor --llm-model ai/qwen2.5 --output json
   openarch app doctor --check model.runner --check model.chat
+  openarch app doctor --sources sources.yaml
   openarch app doctor --model-url http://localhost:11434 \
     --embedding-model mxbai-embed-large --llm-model qwen2.5   # Ollama`,
 		Args: noArgs,
@@ -72,8 +79,21 @@ The memory thresholds are estimates.`,
 					opts.Connectors++
 				}
 			}
+			if sourcesFile != "" {
+				if opts.Connectors > 0 {
+					return output.Usage("--sources cannot be combined with --cmis or --filesystem", "The sources file lists every connector source.")
+				}
+				f, err := setup.ReadSourcesFile(sourcesFile)
+				if err != nil {
+					return err
+				}
+				opts.Connectors = len(f.Sources)
+			}
 			if len(opts.Ports) == 0 {
 				opts.Ports = stack.HostPorts(sources.Profile(), sources.Extras(), sampleUI, opts.Connectors)
+				if openarchPort != 0 {
+					opts.Ports[slices.Index(opts.Ports, stack.OpenArchPort)] = openarchPort
+				}
 			}
 			opts.OpenArchBin = os.Getenv(envBin)
 			report, err := doctor.Run(cmd.Context(), app.doctorEnv(), opts)
@@ -97,8 +117,10 @@ The memory thresholds are estimates.`,
 	f.BoolVar(&sampleUI, "sample-ui", false, "check the port of the sample UI too")
 	f.BoolVar(&filesystem, "filesystem", false, "check the port and memory of the filesystem source too")
 	f.BoolVar(&cmis, "cmis", false, "check the port and memory of the CMIS source too")
+	f.StringVar(&sourcesFile, "sources", "", "check the ports and memory of the connector sources of this sources file")
 	f.StringVar(&opts.Dir, "dir", opts.Dir, "setup folder (nuxeo-deployment goes inside it)")
 	f.IntSliceVar(&opts.Ports, "port", nil, "host port that must be free (repeatable, replaces the default ports)")
+	f.IntVar(&openarchPort, "openarch-port", 0, "host port of the bundled Hyland OpenArch, as in init")
 	f.StringSliceVar(&opts.Only, "check", nil, "run only this check (repeatable)")
 	return cmd
 }

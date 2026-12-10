@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -89,6 +90,9 @@ type InitOptions struct {
 	FilesystemEveryone bool
 	// CMISEnv is a file with the settings of the CMIS source, or empty.
 	CMISEnv string
+	// SourcesFile is a file with the list of connector sources, or empty. It
+	// replaces CMISEnv and the filesystem settings.
+	SourcesFile string
 	// CMISPassword returns the CMIS password when CMISEnv has none. Nil
 	// means that there is no other way to get it.
 	CMISPassword func() (string, error)
@@ -155,6 +159,13 @@ func (r InitResult) WriteText(w io.Writer) error {
 	if r.Config.CMIS != "" {
 		what += ", CMIS " + r.Config.CMIS
 	}
+	if list := r.Config.ConnectorList; len(list) > 0 {
+		ids := make([]string, len(list))
+		for i, c := range list {
+			ids[i] = c.ID
+		}
+		what += ", the connector sources " + strings.Join(ids, ", ")
+	}
 	switch {
 	case r.Config.AlfrescoCompose != "":
 		what = "the Alfresco of " + r.Config.AlfrescoCompose + strings.TrimPrefix(what, "1 Alfresco")
@@ -187,6 +198,9 @@ func Init(ctx context.Context, env Env, opts InitOptions) (InitResult, error) {
 	c.SchemaVersion = SchemaVersion
 	c.Upstream = stack.UpstreamRef
 	c.ManagedNuxeo = c.Nuxeo > 0
+	if err := checkOpenArchPort(c); err != nil {
+		return InitResult{}, err
+	}
 	if err := c.Valid(); err != nil {
 		return InitResult{}, err
 	}
@@ -197,8 +211,16 @@ func Init(ctx context.Context, env Env, opts InitOptions) (InitResult, error) {
 	if err := checkConnector(c, opts.CMISEnv != ""); err != nil {
 		return InitResult{}, err
 	}
-	source, err := filesystemSource(&c, opts.FilesystemReaders, opts.FilesystemEveryone)
-	if err != nil {
+	var source map[string]string
+	if opts.SourcesFile != "" {
+		if c.Filesystem != "" || opts.CMISEnv != "" || len(opts.FilesystemReaders) > 0 || opts.FilesystemEveryone {
+			return InitResult{}, output.Usage("--sources cannot be combined with --cmis-env or --filesystem",
+				"Put every connector source in the sources file.")
+		}
+		if source, err = connectorSources(&c, opts.SourcesFile, opts.CMISPassword); err != nil {
+			return InitResult{}, err
+		}
+	} else if source, err = filesystemSource(&c, opts.FilesystemReaders, opts.FilesystemEveryone); err != nil {
 		return InitResult{}, err
 	}
 	if opts.CMISEnv != "" {
@@ -281,6 +303,9 @@ func Init(ctx context.Context, env Env, opts InitOptions) (InitResult, error) {
 	if c.Connector() != "" && merged["CONNECTOR_SOURCE_TYPE"] != c.Connector() {
 		return res, output.Usage(fmt.Sprintf("the existing %s has no settings for the %s source", EnvFile, c.Connector()), "Run init again without it, or in a new folder.")
 	}
+	if err := checkSourcesEnv(c, merged); err != nil {
+		return res, err
+	}
 	user, password := merged[adminUserKey], merged[adminPasswordKey]
 	if user == "" || password == "" {
 		return res, fmt.Errorf("%s and %s are not set in %s or %s", adminUserKey, adminPasswordKey, EnvFile, filepath.Join(UpstreamDir, ".env"))
@@ -298,7 +323,7 @@ func Init(ctx context.Context, env Env, opts InitOptions) (InitResult, error) {
 		return res, err
 	}
 
-	res.OpenArchURL = fmt.Sprintf("http://%s:%d", contextHost(c.BindIP), stack.OpenArchPort)
+	res.OpenArchURL = fmt.Sprintf("http://%s:%d", contextHost(c.BindIP), c.HostOpenArchPort())
 	// The stack is not running yet, so the CLI cannot check the login now.
 	if _, err := env.Run(ctx, "", strings.NewReader(password), bin, "config", "set", "--name", c.Context,
 		"-s", res.OpenArchURL, "-u", user, "--password-stdin", "--no-verify"); err != nil {
@@ -336,6 +361,10 @@ func nextSteps(c Config, dir string) []string {
 	}
 	steps = append(steps, up)
 	switch {
+	case len(c.ConnectorList) > 1:
+		steps = append(steps, fmt.Sprintf("openarch app sync%s   (reads the %d connector sources; run it again after a change)", flag, len(c.ConnectorList)))
+	case len(c.ConnectorList) == 1:
+		steps = append(steps, "openarch app sync"+flag+"   (reads the connector source; run it again after a change)")
 	case c.SecondConnector():
 		steps = append(steps, "openarch app sync"+flag+"   (reads the CMIS repository and the folder; run it again after a change)")
 	case c.Filesystem != "":
@@ -457,4 +486,20 @@ func contextHost(bindIP string) string {
 		return "[" + bindIP + "]"
 	}
 	return bindIP
+}
+
+// checkOpenArchPort returns a usage error when the --openarch-port of c is out
+// of range or is a port that the stack publishes for something else.
+func checkOpenArchPort(c Config) error {
+	p := c.OpenArchPort
+	if p == 0 || p == stack.OpenArchPort {
+		return nil
+	}
+	if p < 1 || p > 65535 {
+		return output.Usage(fmt.Sprintf("--openarch-port %d is not a port", p), "Use a port from 1 to 65535.")
+	}
+	if slices.Contains(stack.HostPorts("full", stack.Extras, true, stack.MaxConnectors), p) {
+		return output.Usage(fmt.Sprintf("--openarch-port %d is a port of another service of the stack", p), "Use another port, for example 8091.")
+	}
+	return nil
 }

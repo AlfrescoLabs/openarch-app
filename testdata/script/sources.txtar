@@ -1,0 +1,58 @@
+# doctor --sources checks one port for each connector source.
+! exec openarch-app doctor --sources sources.yaml --check nope
+stderr 'port.9096, port.9097, port.9098'
+! exec openarch-app doctor --sources sources.yaml --filesystem
+stderr '--sources cannot be combined with --cmis or --filesystem'
+! exec openarch-app doctor --sources two-cmis.yaml
+stderr 'sources sales and more are both CMIS, at most one works'
+stderr 'one CMIS login for its callers'
+! exec openarch-app doctor --sources missing.yaml
+stderr '--sources missing.yaml does not exist'
+
+# init --sources does not mix with --cmis-env or --filesystem, and checks
+# the file before it writes anything.
+mkdir contracts hr
+! exec openarch-app init --sources sources.yaml --filesystem contracts --filesystem-everyone
+stderr '--sources cannot be combined with --cmis-env or --filesystem'
+! exec openarch-app init --sources bad-id.yaml
+stderr 'invalid source id "Contracts"'
+stderr 'Use 1 to 40 characters: a-z, 0-9 and -.'
+! exec openarch-app init --alfresco 2 --sample-ui --sources sources.yaml
+stderr '--sources does not work with --alfresco 2 --sample-ui'
+! exists openarch-app
+
+# sync takes one source.
+exec openarch-app sync --help
+stdout '--source string'
+
+-- sources.yaml --
+sources:
+  - type: cmis
+    id: sales
+    env: cmis-sales.env
+  - type: filesystem
+    id: contracts
+    path: contracts
+    readers: [jim, dwight]
+  - type: filesystem
+    id: hr
+    path: hr
+    readers: [toby]
+-- cmis-sales.env --
+CMIS_URL=http://host.docker.internal:8080/alfresco/api/-default-/public/cmis/versions/1.1/browser
+CMIS_USERNAME=reader
+CMIS_PASSWORD=secret
+-- two-cmis.yaml --
+sources:
+  - type: cmis
+    id: sales
+    env: cmis-sales.env
+  - type: cmis
+    id: more
+    env: cmis-sales.env
+-- bad-id.yaml --
+sources:
+  - type: filesystem
+    id: Contracts
+    path: contracts
+    everyone: true

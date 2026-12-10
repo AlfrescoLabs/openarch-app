@@ -53,6 +53,8 @@ func TestHostPorts(t *testing.T) {
 		{"alfresco", nil, true, 0, "[80 443 8090 4200]"},
 		{"nuxeo", nil, false, 1, "[80 443 8090 8081 9096]"},
 		{"alfresco", nil, false, 2, "[80 443 8090 9096 9097]"},
+		{"alfresco", nil, false, 3, "[80 443 8090 9096 9097 9098]"},
+		{"alfresco", nil, false, 9, "[80 443 8090 9096 9097 9098 9099 9100 9101 9102 9103]"},
 	} {
 		if got := fmt.Sprint(HostPorts(c.profile, c.extras, c.sampleUI, c.connectors)); got != c.want {
 			t.Errorf("HostPorts(%s, %v, %v, %d) = %s, want %s", c.profile, c.extras, c.sampleUI, c.connectors, got, c.want)

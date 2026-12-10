@@ -97,16 +97,16 @@ func (s Setup) Endpoints() []Endpoint {
 	e = append(e,
 		Endpoint{"RAG API", base + "/api/rag/"},
 		Endpoint{"MCP server", base + "/mcp"},
-		Endpoint{"Hyland OpenArch (openarch --context " + s.Config.Context + ")", fmt.Sprintf("%s:%d", base, stack.OpenArchPort)})
+		Endpoint{"Hyland OpenArch (openarch --context " + s.Config.Context + ")", fmt.Sprintf("%s:%d", base, s.Config.HostOpenArchPort())})
 	if s.Config.Alfresco >= 2 {
 		e = append(e, Endpoint{"Second Alfresco (alfresco-2)", fmt.Sprintf("%s:%d/", base, stack.Alfresco2Port)})
 	}
-	for _, t := range syncTargets(s.Config) {
-		name := "filesystem"
-		if t.source == s.Config.CMIS {
-			name = "cmis"
+	for _, c := range s.Config.ConnectorSources() {
+		name := "Sync API of the " + c.Type + " source (openarch app sync)"
+		if len(s.Config.ConnectorList) > 0 {
+			name = fmt.Sprintf("Sync API of the %s source %s (openarch app sync --source %s)", c.Type, c.ID, c.ID)
 		}
-		e = append(e, Endpoint{"Sync API of the " + name + " source (openarch app sync)", fmt.Sprintf("%s:%d/api/sync/", base, t.port)})
+		e = append(e, Endpoint{name, fmt.Sprintf("%s:%d/api/sync/", base, c.Port)})
 	}
 	return e
 }

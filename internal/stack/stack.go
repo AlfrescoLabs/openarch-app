@@ -63,6 +63,9 @@ const (
 	// SecondConnectorPort publishes the second connector ingester, which runs
 	// the filesystem source of a setup that also has a CMIS source.
 	SecondConnectorPort = 9097
+	// MaxConnectors is the most connector sources of one setup. Each one runs
+	// an ingester with a port of its own, from ConnectorPort to 9103.
+	MaxConnectors = 8
 )
 
 // The upstream repository and the commit that every setup uses.
@@ -216,8 +219,9 @@ func ValidProfile(p string) error {
 }
 
 // HostPorts returns the host ports that a setup with profile and extras, with
-// or without the sample UI, and with connectors connector sources (0 to 2),
-// publishes. Every profile publishes the same base ports, and the Nuxeo
+// or without the sample UI, and with connectors connector sources (0 to
+// MaxConnectors), publishes. The connector ports follow each other from
+// ConnectorPort, as init gives them out. Every profile publishes the same base ports, and the Nuxeo
 // profiles publish Nuxeo too.
 func HostPorts(profile string, extras []string, sampleUI bool, connectors int) []int {
 	ports := []int{ProxyPort, ProxyHTTPSPort, OpenArchPort}
@@ -230,11 +234,8 @@ func HostPorts(profile string, extras []string, sampleUI bool, connectors int) [
 	if sampleUI {
 		ports = append(ports, SampleUIPort)
 	}
-	if connectors > 0 {
-		ports = append(ports, ConnectorPort)
-	}
-	if connectors > 1 {
-		ports = append(ports, SecondConnectorPort)
+	for i := range min(connectors, MaxConnectors) {
+		ports = append(ports, ConnectorPort+i)
 	}
 	return ports
 }

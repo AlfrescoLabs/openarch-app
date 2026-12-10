@@ -1,0 +1,10 @@
+compose -p openarch-app --project-directory upstream --env-file upstream/.env --env-file .env.local -f upstream/compose.yaml -f upstream/compose.nuxeo-deployment.yaml -f compose.override.yaml --profile full --profile connector --profile platform
+Sample UI http://127.0.0.1/
+Alfresco UI (ACA) http://127.0.0.1/aca/
+Alfresco repository http://127.0.0.1/alfresco/
+Nuxeo http://127.0.0.1/nuxeo/
+RAG API http://127.0.0.1/api/rag/
+MCP server http://127.0.0.1/mcp
+Hyland OpenArch (openarch --context app) http://127.0.0.1:8090
+Sync API of the cmis source (openarch app sync) http://127.0.0.1:9096/api/sync/
+http://host.docker.internal:8080/alfresco/api/-default-/public/cmis/versions/1.1/browser plugin-batch-ingester 9096

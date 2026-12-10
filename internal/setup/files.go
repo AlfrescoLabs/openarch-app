@@ -142,7 +142,7 @@ func envValues(c Config, names []string, source map[string]string) (map[string]s
 		// Single quotes, so Compose does not expand $demo_ui_upstream.
 		v["NGINX_ROOT_DIRECTIVE"] = "'" + stack.SampleUIRoot + "'"
 	}
-	if c.Connector() != "" {
+	if c.Connectors() > 0 {
 		cv, err := connectorValues(c)
 		if err != nil {
 			return nil, err
@@ -239,7 +239,7 @@ func renderOverride(c Config) []byte {
 	var b strings.Builder
 	b.WriteString("# Written by 'openarch app init' and 'up'. Relative paths start at upstream/, the Compose project directory.\n")
 	b.WriteString("services:\n  hxpr-app:\n    ports:\n")
-	fmt.Fprintf(&b, "      - \"${BIND_IP:-127.0.0.1}:%d:8080\"\n", stack.OpenArchPort)
+	fmt.Fprintf(&b, "      - \"${BIND_IP:-127.0.0.1}:%d:8080\"\n", c.HostOpenArchPort())
 	if !c.DefaultUsers {
 		b.WriteString("    environment:\n      OPENARCH_USERS_FILE: file:/etc/openarch/users.yml\n")
 	}
@@ -284,9 +284,13 @@ func renderOverride(c Config) []byte {
 	if c.SecondConnector() {
 		b.WriteString(secondConnector)
 	}
+	volumes := renderConnectorList(&b, c.ConnectorList)
 	b.WriteString("volumes:\n  " + openArchVolume + ":\n")
 	if c.SecondConnector() {
 		b.WriteString("  " + secondConnectorJars + ":\n  " + secondConnectorState + ":\n")
+	}
+	for _, v := range volumes {
+		b.WriteString("  " + v + ":\n")
 	}
 	if c.AlfrescoCompose != "" {
 		fmt.Fprintf(&b, "networks:\n  %s:\n    external: true\n", SharedNetwork)

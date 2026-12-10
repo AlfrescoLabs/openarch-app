@@ -45,7 +45,10 @@ type Config struct {
 	// ModelURL is an OpenAI-compatible model server other than Docker Model
 	// Runner, such as Ollama, as seen from this machine. Empty means Docker
 	// Model Runner. It is optional, so a file without it keeps schemaVersion 2.
-	ModelURL       string `yaml:"modelURL,omitempty" json:"modelURL,omitempty"`
+	ModelURL string `yaml:"modelURL,omitempty" json:"modelURL,omitempty"`
+	// OpenArchPort is the host port of the bundled Hyland OpenArch, or 0 for
+	// stack.OpenArchPort.
+	OpenArchPort   int    `yaml:"openarchPort,omitempty" json:"openarchPort,omitempty"`
 	BindIP         string `yaml:"bindIP" json:"bindIP"`
 	Context        string `yaml:"context" json:"context"`
 	DefaultSecrets bool   `yaml:"defaultSecrets,omitempty" json:"defaultSecrets,omitempty"`
@@ -63,6 +66,11 @@ type Config struct {
 	// CMIS is the URL of the CMIS source (CMIS_URL), or empty for no CMIS
 	// source. It is optional too. Its other settings are in .env.local.
 	CMIS string `yaml:"cmis,omitempty" json:"cmis,omitempty"`
+	// ConnectorList holds the connector sources of a setup made with
+	// 'init --sources', in sync order, with the service and port of each. It
+	// is optional too. A setup made with --filesystem or --cmis-env has
+	// Filesystem and CMIS instead (see ConnectorSources).
+	ConnectorList []Connector `yaml:"connectors,omitempty" json:"connectors,omitempty"`
 	// ExternalAlfresco is the URL of an existing Alfresco (ALFRESCO_URL) that
 	// replaces the bundled one, or empty. It is optional too. Its logins are in
 	// .env.local only.
@@ -80,6 +88,14 @@ type Config struct {
 // so that the plugin can check and pull them with 'docker model'.
 func (c Config) UsesModelRunner() bool { return c.ModelURL == "" }
 
+// HostOpenArchPort returns the host port of the bundled Hyland OpenArch.
+func (c Config) HostOpenArchPort() int {
+	if c.OpenArchPort != 0 {
+		return c.OpenArchPort
+	}
+	return stack.OpenArchPort
+}
+
 // Profile returns the upstream base profile of the setup: the one of its
 // sources, or alfresco-external with an existing Alfresco.
 func (c Config) Profile() string {
@@ -89,8 +105,9 @@ func (c Config) Profile() string {
 	return c.Sources.Profile()
 }
 
-// Connector returns the upstream connector that plugin-batch-ingester runs:
-// "cmis", "filesystem", or empty for none. A setup with both runs CMIS there,
+// Connector returns the upstream connector that plugin-batch-ingester runs in
+// a setup of --cmis-env and --filesystem: "cmis", "filesystem", or empty for
+// none. A setup of 'init --sources' returns empty: see ConnectorList. A setup with both runs CMIS there,
 // and the filesystem source in a second ingester (see SecondConnector).
 func (c Config) Connector() string {
 	switch {
@@ -102,19 +119,35 @@ func (c Config) Connector() string {
 	return ""
 }
 
-// SecondConnector reports whether the setup has both connector sources, so
-// that the filesystem source runs in the second ingester.
+// SecondConnector reports whether the setup has both connector sources of
+// --cmis-env and --filesystem, so that the filesystem source runs in the
+// second ingester.
 func (c Config) SecondConnector() bool { return c.CMIS != "" && c.Filesystem != "" }
 
-// Connectors returns the number of connector sources of the setup (0 to 2).
-func (c Config) Connectors() int {
-	n := 0
-	for _, s := range []string{c.CMIS, c.Filesystem} {
-		if s != "" {
-			n++
-		}
+// Connectors returns the number of connector sources of the setup.
+func (c Config) Connectors() int { return len(c.ConnectorSources()) }
+
+// ConnectorSources returns the connector sources of the setup, in sync order.
+// A setup of --cmis-env and --filesystem gives a list of one or two, CMIS
+// first, with the services and ports that it has always had. Its CMIS source
+// keeps the source id of its CMIS_SOURCE_ID, or the repository id; the id here
+// only names it for 'sync --source'.
+func (c Config) ConnectorSources() []Connector {
+	if len(c.ConnectorList) > 0 {
+		return c.ConnectorList
 	}
-	return n
+	var list []Connector
+	if c.CMIS != "" {
+		list = append(list, Connector{Type: cmisType, ID: cmisType, Source: c.CMIS, Port: stack.ConnectorPort, Service: FirstConnectorService})
+	}
+	if c.Filesystem != "" {
+		f := Connector{Type: filesystemType, ID: filesystemType, Source: c.Filesystem, Port: stack.ConnectorPort, Service: FirstConnectorService}
+		if c.SecondConnector() {
+			f.Service, f.Port = SecondConnectorService, stack.SecondConnectorPort
+		}
+		list = append(list, f)
+	}
+	return list
 }
 
 // Load reads openarch-app.yaml from the setup folder dir. A file of an older

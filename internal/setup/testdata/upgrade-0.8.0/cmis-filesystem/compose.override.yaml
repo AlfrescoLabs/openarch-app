@@ -1,0 +1,54 @@
+# Written by 'openarch app init' and 'up'. Relative paths start at upstream/, the Compose project directory.
+services:
+  hxpr-app:
+    ports:
+      - "${BIND_IP:-127.0.0.1}:8090:8080"
+    environment:
+      OPENARCH_USERS_FILE: file:/etc/openarch/users.yml
+    volumes:
+      - hxpr-data:/deployments/nxserver/data
+      - ../openarch-users.yml:/etc/openarch/users.yml:ro
+    depends_on:
+      hxpr-data-init:
+        condition: service_completed_successfully
+  hxpr-data-init:
+    image: alpine:3.24
+    command: ["chown", "33010:1000", "/data"]
+    network_mode: none
+    volumes:
+      - hxpr-data:/data
+  rag-service:
+    environment:
+      SPRING_AI_OPENAI_CHAT_TIMEOUT: "${SPRING_AI_OPENAI_CHAT_TIMEOUT:-180s}"
+      NUXEO_URL: ""
+  connector-init-filesystem:
+    extends:
+      file: compose.content-lake.yaml
+      service: connector-init
+    environment:
+      CONNECTOR_SOURCE_TYPE: filesystem
+    volumes: !override
+      - "${CONNECTOR_PLUGIN_PATH:-./connectors}:/user-connectors:ro"
+      - connector-jars-filesystem:/out
+  plugin-batch-ingester-filesystem:
+    extends:
+      file: compose.content-lake.yaml
+      service: plugin-batch-ingester
+    ports: !override
+      - "${BIND_IP:-127.0.0.1}:9097:9096"
+    environment:
+      CONNECTOR_SOURCE_TYPE: filesystem
+      CONNECTOR_ROOTS: ""
+    volumes: !override
+      - "${CONNECTOR_HOST_PATH:-./filesystem-data}:/data/connector:ro"
+      - connector-jars-filesystem:/opt/content-lake/connectors:ro
+      - connector-state-filesystem:/var/lib/content-lake/connector
+    depends_on: !override
+      hxpr-app:
+        condition: service_healthy
+      connector-init-filesystem:
+        condition: service_completed_successfully
+volumes:
+  hxpr-data:
+  connector-jars-filesystem:
+  connector-state-filesystem:

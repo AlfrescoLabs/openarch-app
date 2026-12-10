@@ -1,0 +1,8 @@
+compose -p openarch-app --project-directory upstream --env-file upstream/.env --env-file .env.local -f upstream/compose.yaml -f compose.override.yaml --profile alfresco --profile connector
+Alfresco UI (ACA) http://127.0.0.1/aca/
+Alfresco repository http://127.0.0.1/alfresco/
+RAG API http://127.0.0.1/api/rag/
+MCP server http://127.0.0.1/mcp
+Hyland OpenArch (openarch --context app) http://127.0.0.1:8090
+Sync API of the filesystem source (openarch app sync) http://127.0.0.1:9096/api/sync/
+/tmp/shares/contracts plugin-batch-ingester 9096

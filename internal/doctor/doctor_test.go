@@ -301,6 +301,17 @@ func TestMemoryByProfile(t *testing.T) {
 			t.Errorf("%s: fix = %q", c.profile, got.Fix)
 		}
 	}
+
+	// Each connector source of a sources file adds the memory of its ingester:
+	// 12 GiB is enough for Alfresco alone, not with 3 more ingesters.
+	f := newFake()
+	f.infoJSON = info(14 * gib)
+	o := opts()
+	o.Sources = stack.Sources{Alfresco: 1}
+	o.Connectors = 3
+	if got := find(t, run(t, f, o), "docker.memory"); got.Status != Warn || !strings.Contains(got.Fix, "at least 18 GiB") {
+		t.Errorf("3 connectors = %+v", got)
+	}
 }
 
 func TestNoGit(t *testing.T) {

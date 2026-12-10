@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -76,6 +77,16 @@ the CMIS repository, the folder and the other sources of the setup, and
 'openarch app sync' reads both. Neither works with --alfresco 2 --sample-ui:
 that sample UI does not find their documents.
 
+--sources adds the connector sources of a YAML file instead: several folders
+with their own readers and at most one CMIS repository, 8 sources at most.
+Each source has a type (cmis or filesystem) and an id (a-z, 0-9 and -, 1 to
+40 characters, unique), which becomes its source id. A CMIS source names its
+file of --cmis-env keys with env; a filesystem source has path, and readers
+or everyone: true. Relative paths start at the folder of the sources file.
+Each source runs its own ingester: the first on port 9096, the next ones on
+9097, 9098 and so on. 'openarch app sync' reads them all, or one with
+--source <id>. --sources cannot be combined with --cmis-env or --filesystem.
+
 --alfresco-env uses an Alfresco that you already run (25.x or later) instead
 of the bundled one, with --alfresco 1 --nuxeo 0. The file holds KEY=value
 lines: ALFRESCO_URL (without /alfresco, as the containers reach it, for
@@ -103,6 +114,7 @@ changes for that project, and makes them with --apply.`,
     --filesystem-reader jim --filesystem-reader dwight
   openarch app init --cmis-env cmis.env --filesystem ~/Documents/shared \
     --filesystem-reader jim   # a CMIS repository and a folder
+  openarch app init --sources sources.yaml   # several folders and a CMIS repository
   openarch app init --alfresco-env alfresco.env   # an Alfresco you already run
   openarch app init --alfresco-compose ~/alfresco  # the same, on Docker Compose
   openarch app init ./my-app --llm-model ai/qwen2.5 --output json
@@ -134,8 +146,8 @@ changes for that project, and makes them with --apply.`,
 			if net.ParseIP(opts.Settings.BindIP) == nil {
 				return output.Usage("invalid --bind-ip "+opts.Settings.BindIP, "Use an IP address, such as 127.0.0.1 or 0.0.0.0.")
 			}
-			if cmisStdin && opts.CMISEnv == "" {
-				return output.Usage("--cmis-password-stdin needs --cmis-env", "")
+			if cmisStdin && opts.CMISEnv == "" && opts.SourcesFile == "" {
+				return output.Usage("--cmis-password-stdin needs --cmis-env or --sources", "")
 			}
 			if alfrescoStdin && opts.AlfrescoCompose == "" {
 				return output.Usage("--alfresco-password-stdin needs --alfresco-compose", "")
@@ -160,6 +172,7 @@ changes for that project, and makes them with --apply.`,
 	f.StringVar(&s.EmbeddingModel, "embedding-model", s.EmbeddingModel, "embedding model (1024 dimensions), in Docker Model Runner or in the --model-url server")
 	f.StringVar(&modelURL, "model-url", "", "OpenAI-compatible model server instead of Docker Model Runner, such as Ollama at http://localhost:11434, as seen from this machine")
 	f.StringVar(&s.BindIP, "bind-ip", s.BindIP, "host address of every published port")
+	f.IntVar(&s.OpenArchPort, "openarch-port", 0, fmt.Sprintf("host port of the bundled Hyland OpenArch (default %d)", stack.OpenArchPort))
 	f.StringVar(&s.Context, "context-name", s.Context, "name of the openarch context for the bundled Hyland OpenArch")
 	f.BoolVar(&s.SampleUI, "sample-ui", false, "add the sample UI, served by the proxy at /")
 	f.StringArrayVar(&opts.AlfrescoNames, "alfresco-name", nil, "name of an Alfresco source in the sample UI (repeatable, in instance order; needs --alfresco 2)")
@@ -167,6 +180,7 @@ changes for that project, and makes them with --apply.`,
 	f.StringArrayVar(&opts.FilesystemReaders, "filesystem-reader", nil, "user who can read the files of --filesystem (repeatable)")
 	f.BoolVar(&opts.FilesystemEveryone, "filesystem-everyone", false, "let every user read the files of --filesystem")
 	f.StringVar(&opts.CMISEnv, "cmis-env", "", "file with the settings of a CMIS source (CMIS_URL, CMIS_USERNAME, ...)")
+	f.StringVar(&opts.SourcesFile, "sources", "", "YAML file with the list of connector sources (folders and a CMIS repository)")
 	f.BoolVar(&cmisStdin, "cmis-password-stdin", false, "read the CMIS password from the first line of stdin")
 	f.StringVar(&opts.AlfrescoEnv, "alfresco-env", "", "file with the URLs and logins of an existing Alfresco that replaces the bundled one")
 	f.StringVar(&opts.AlfrescoCompose, "alfresco-compose", "", "folder of the Docker Compose project of an existing Alfresco that replaces the bundled one")
