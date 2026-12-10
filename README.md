@@ -7,6 +7,8 @@ A plugin for the [CLI for OpenArch](https://github.com/AlfrescoLabs/openarch-cli
 
 The plugin wraps the upstream [content-lake-app-deployment](https://github.com/AlfrescoLabs/content-lake-app-deployment) repository at a pinned commit.
 
+The sources it supports, and how each keeps its permissions, are in the [sources matrix](docs/sources.md).
+
 ## Status
 
 In development. Every command of the first version works: `doctor`, `init`, `models pull`, `up`, `status`, `logs`, `smoke-test`, `sync`, `alfresco-module`, `alfresco-prepare`, `down` and `version`. `upgrade` moves a setup to the upstream commit of a newer release.

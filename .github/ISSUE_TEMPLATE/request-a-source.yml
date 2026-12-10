@@ -1,0 +1,47 @@
+name: Request a source
+description: Ask for a new source of content for Hyland OpenArch.
+title: "Source request: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the request. The released sources are listed in [docs/sources.md](https://github.com/AlfrescoLabs/openarch-app/blob/main/docs/sources.md).
+        A new source is built only when its own permissions decide who gets each document.
+  - type: input
+    id: system
+    attributes:
+      label: Which system?
+      description: Name and version, with a link.
+      placeholder: "Example: Gitea 1.25, https://gitea.com"
+    validations:
+      required: true
+  - type: textarea
+    id: permissions
+    attributes:
+      label: How does it store who may read a document?
+      description: Users, groups, folders, roles, sharing links. Link the API that returns them, if you know it.
+    validations:
+      required: true
+  - type: dropdown
+    id: laptop
+    attributes:
+      label: Can it run on a laptop with test data?
+      description: For example a Docker image with an API to create users and documents.
+      options:
+        - "Yes"
+        - "No, it is a cloud service"
+        - "I do not know"
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: What would you do with it?
+      description: The question you want to ask across this source and others.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I could help test or build the connector.
